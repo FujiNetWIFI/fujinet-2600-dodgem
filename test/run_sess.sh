@@ -16,6 +16,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 HERE=$(pwd)
+. test/serverlib.sh
 
 SECS=${1:-${SECS:-40}}
 RELAY_PORT=${RELAY_PORT:-9603}
@@ -65,7 +66,9 @@ open(path, "w").write(s)
 PY
 
 echo "== relay on :$RELAY_PORT =="
-setsid python3 server/dodgem_relay_server.py --port "$RELAY_PORT" \
+# relay_server is test/serverlib.sh's (SERVER=py or c). Not under setsid: it
+# is a shell function, and setsid runs a program.
+relay_server --port "$RELAY_PORT" \
     --host 127.0.0.1 --variation 3 --lobby-url "" \
     < /dev/null > build/relay.log 2>&1 &
 RELAY_PID=$!
@@ -98,7 +101,7 @@ echo "== MAME, ${SECS}s, throttled =="
 # ignored, so every relative path a harness opens resolves against MAME's cwd
 # and not this one.
 SECS="$SECS" FUJINET_TCP="127.0.0.1:$BOIP_PORT" \
-    DMSYMS="$HERE/build/dmsyms.lua" ./run.sh dodgem sess \
+    DMSYMS="$HERE/build/dmsyms.lua" ./run.sh dodgem "${SESS_LUA:-sess}" \
     < /dev/null > build/dodgem.out 2>&1 || true
 cat build/dodgem.out
 
@@ -121,4 +124,23 @@ grep -qE "is [A-Z0-9]+ \((NTSC|PAL)\)" build/relay.log || {
 grep -q "connected" build/relay.log || {
     echo "session: FAIL -- the relay saw no connection" >&2; exit 1; }
 echo "session: PASS -- socket opened, HELLO delivered, and the relay named it:"
-sed -n 's/^[0-9:]* */  /p' build/relay.log | grep " is " 
+sed -n 's/^[0-9:]* */  /p' build/relay.log | grep " is "
+
+# SESS_LUA=frames: THE WAITING SCREEN, measured. One console cannot pair, so
+# after the first few frames every frame is WAITING FOR / AN OPPONENT -- the
+# screen a player may sit at for minutes. Every one of them must be the length
+# STOCK measures, learned from `make frames` rather than written down here.
+if [ "${SESS_LUA:-sess}" = "frames" ]; then
+    stock=build/frames_stock.txt
+    [ -f "$stock" ] || { echo "session-wait: FAIL -- no $stock; run make frames" >&2; exit 1; }
+    smode=$(grep -m1 "^FRAMES " "$stock" | sed -n 's/.*mode \([0-9]*\) lines.*/\1/p')
+    line=$(grep -m1 "^LINES " build/dodgem.out || true)
+    n=$(grep -m1 "^FRAMES " build/dodgem.out | sed -n 's/^FRAMES \([0-9]*\),.*/\1/p')
+    echo "  stock mode $smode lines; waiting: ${line:-no report}"
+    if [ -n "$n" ] && [ "$line" = "LINES $smode:$n" ]; then
+        echo "session-wait: PASS -- all $n waiting frames are $smode lines, as stock"
+    else
+        echo "session-wait: FAIL -- the WAITING screen is not a steady $smode lines" >&2
+        exit 1
+    fi
+fi 

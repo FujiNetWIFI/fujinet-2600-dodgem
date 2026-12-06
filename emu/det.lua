@@ -83,9 +83,35 @@ end
 -- did or did not apply.
 local frame, states, settled = 0, {}, false
 
-_G._det_wait = emu.add_machine_frame_notifier(function()
-    settled = true          -- ignore the cold clear's sweep of the whole TIA
-end)
+-- IGNORE THE COLD CLEAR'S SWEEP OF THE WHOLE TIA, which strobes CXCLR on the
+-- way past. Stock runs it before its first frame, so "after one machine frame"
+-- is enough there.
+--
+-- It is NOT enough for the split image any more. Its boot bank draws frames of
+-- its own -- CONNECTING, and NO NETWORK for a second and a half with no relay
+-- (PORTING.md 16) -- so the clear runs seconds in, when the boot hands over,
+-- and its strobes were sampled as two frames stock never had.
+--
+-- And stock's first sample has always been its SECOND game frame: the clear
+-- and the whole first frame run inside MAME's first machine frame, before the
+-- notifier says settled. So the split settles on its SECOND VSYNC after the
+-- first switch to a game bank, which is the same frame of the same game.
+if SPLIT then
+    local BOOTBANK = dofile(os.getenv("DMSYMS") or "build/dmsyms.lua").BANKBOOT
+    local ingame, vsyncs = false, 0
+    _G._det_go = mem:install_write_tap(0x1D80, 0x1D8F, "go", function(off)
+        if off - 0x1D80 ~= BOOTBANK then ingame = true end
+    end)
+    _G._det_vs = mem:install_write_tap(0x00, 0x00, "vsync", function(off, data)
+        if not ingame or (data & 0x02) == 0 then return end
+        vsyncs = vsyncs + 1
+        if vsyncs >= 2 then settled = true end
+    end)
+else
+    _G._det_wait = emu.add_machine_frame_notifier(function()
+        settled = true
+    end)
+end
 
 _G._det = mem:install_write_tap(0x2C, 0x2C, "cxclr", function(off, data)
     if not settled then return end

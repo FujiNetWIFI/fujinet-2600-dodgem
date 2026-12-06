@@ -39,10 +39,18 @@ DMBOOT:
 ;
 ; Found by `make det`: the plane came up holding $FF where stock held $00, and
 ; the two builds diverged on the first frame that read it.
-        ldx     #6
+;
+; ALL OF IT, NOT JUST $BC-$C2: the dot bitmap (DMDOTS, what stock clears at
+; $AC-$B4) and DMSAVB+0..8, which takes in the spare $1AF7 and DMDIFF. On a
+; real cartridge booted from the Lobby or CONFIG the plane holds whatever their
+; last screen put in rows 16-20 -- a different screen on each console -- and
+; MAME, which loads the ROM cold, never shows that. Each poke compares first,
+; so a cell that already holds zero costs four cycles.
+        ldx     #8
+DMSEED: lda     #0
+        jsr     DMPOKED
         lda     #0
-DMSEED: jsr     DMPOKEB
-        lda     #0
+        jsr     DMPOKEB
         dex
         bpl     DMSEED
 
@@ -53,6 +61,7 @@ DMSEED: jsr     DMPOKEB
                                 ;   DMSLOC, which hands over un-networked
 
         INCLUDE "dmpoke.inc"
+        INCLUDE "dmdisp.inc"
         INCLUDE "dmappk.inc"
         INCLUDE "dmsess.inc"
         INCLUDE "playername.inc"

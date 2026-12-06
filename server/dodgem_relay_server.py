@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dodgem_relay_server.py -- the relay for networked Atari 2600 Dodge 'Em.
 
-Port 9603 -- Combat's room is 9600, Dragster's 9601, Dodge 'Em's 9602. A fork of the Intellivision family's
+Port 9603 -- Combat's room is 9600, Dragster's 9601, Tennis's 9602. A fork of the Intellivision family's
 relay, whose single most
 important design decision is carried over unchanged: THE RELAY IS DUMB. It
 pairs two consoles, hands each a role and a seed, and then forwards frames

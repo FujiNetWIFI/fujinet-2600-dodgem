@@ -85,7 +85,10 @@ echo "== two fujinet-pc on :$BOIP1 and :$BOIP2 =="
 # will play over the network: the other variations put the chase car under the
 # computer's control, which over a relay is two consoles simulating the same
 # opponent separately and hoping.
-setsid python3 server/dodgem_relay_server.py --host 127.0.0.1 \
+# Its own session, so it outlives this script; setsid runs a PROGRAM, so the
+# program is a bash that sources test/serverlib.sh (SERVER=py or c) and execs
+# the relay -- `setsid relay_server` would find no such command.
+setsid bash -c '. test/serverlib.sh; relay_server "$@"' relay --host 127.0.0.1 \
     --port "$RELAY_PORT" --delay 2 --variation "${VARIATION:-3}" \
     --lobby-url "" \
     < /dev/null > build/play/relay.log 2>&1 &

@@ -36,6 +36,24 @@ _spec.loader.exec_module(_mod)
 PROTO = _mod.PROTO
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def relay_argv():
+    """The relay to test: SERVER=py (default) or SERVER=c.
+
+    server/dodgem_relay_server.py stays the canonical reference implementation.
+    SERVER=c runs the C port in server/c/, which tools/server_diff.py holds to
+    byte-for-byte equality with it on the wire and in the log.
+    """
+    impl = os.environ.get("SERVER", "py")
+    if impl == "py":
+        return [sys.executable, os.path.join(HERE, "server/dodgem_relay_server.py")]
+    if impl == "c":
+        binary = os.path.join(HERE, "server/c/dodgem-relay")
+        if not os.access(binary, os.X_OK):
+            sys.exit("SERVER=c: %s is not built -- run `make -C server/c`" % binary)
+        return [binary]
+    sys.exit("SERVER must be 'py' or 'c' (got %r)" % impl)
 posts = []
 fails = []
 
@@ -69,8 +87,8 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     relay = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "server/dodgem_relay_server.py"),
-         "--host", "127.0.0.1", "--port", "9641",
+        relay_argv() +
+        ["--host", "127.0.0.1", "--port", "9641",
          "--lobby-url", "http://127.0.0.1:%d/server" % port,
          # A short keepalive, so the test does not take five minutes.
          "--game-name", "Dodge 'Em",

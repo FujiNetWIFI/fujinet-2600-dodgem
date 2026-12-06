@@ -21,6 +21,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 HERE=$(pwd)
+. test/serverlib.sh
 
 SECS=${1:-${SECS:-40}}
 RELAY_PORT=${RELAY_PORT:-9603}
@@ -55,10 +56,18 @@ mkdir -p build/rig
 # Two ROMs, because the two consoles must introduce themselves by different
 # names: the relay refuses a duplicate by renaming it, and a rig that relied on
 # that would be testing the rename.
+# RIG_LOBBYKEY=1 bakes in an endpoint NOTHING listens on, so the consoles can
+# only reach the relay through the room appkey the rig writes below -- the path
+# every console booted from the Lobby takes, and one no rig had ever run.
+if [ -n "${RIG_LOBBYKEY:-}" ]; then
+    rig_endpoint="N:TCP://127.0.0.1:9/"
+else
+    rig_endpoint="N:TCP://127.0.0.1:$RELAY_PORT/"
+fi
 for n in 1 2; do
     # DMRSYT goes to console 1 ONLY. A checksum both consoles corrupt
     # identically is a checksum they still agree about.
-    PLAYER="PLAYER$n" ENDPOINT="N:TCP://127.0.0.1:$RELAY_PORT/" \
+    PLAYER="PLAYER$n" ENDPOINT="$rig_endpoint" \
         DMRSYT="$([ "$n" = 1 ] && echo "${DMRSYT:-0}" || echo 0)" \
         ./build.sh dodgem > "build/rig/build$n.log" 2>&1
     cp build/dodgem.bin "build/rig/${RIGDIR:-fn}dodgem$n.bin"
@@ -71,6 +80,14 @@ for n in 1 2; do
     rm -rf "$rig"
     mkdir -p "$rig"
     cp -a "$FNPC_DIST"/. "$rig"/
+    # The room appkey (creator 1, app 1, key 27) exactly as the Lobby writes it:
+    # a bare "TCP://host:port/" with no N: and no NUL. The console OPENs it as
+    # it stands.
+    if [ -n "${RIG_LOBBYKEY:-}" ]; then
+        printf 'TCP://127.0.0.1:%s/' "$RELAY_PORT" > "$rig/SD/FujiNet/0001011b.key"
+    else
+        rm -f "$rig/SD/FujiNet/0001011b.key"
+    fi
     python3 - "$rig/fnconfig.ini" "$port" <<'PY'
 import re, sys
 path, port = sys.argv[1], sys.argv[2]
@@ -92,7 +109,10 @@ for n in 1 2; do
 done
 echo "== two fujinet-pc on :$BOIP1 and :$BOIP2 =="
 
-setsid python3 server/dodgem_relay_server.py --host 127.0.0.1 \
+# Not under setsid: relay_server is a shell function (SERVER=py or c, see
+# test/serverlib.sh), and setsid runs a program. The function execs the
+# server, so $! is still its PID.
+relay_server --host 127.0.0.1 \
     --port "$RELAY_PORT" --delay 2 --variation "${VARIATION:-3}" \
     --lobby-url "" \
     < /dev/null > build/rig/relay.log 2>&1 &
@@ -120,16 +140,27 @@ echo "== relay on :$RELAY_PORT =="
 # a comment after a `\` ends the continuation, the environment assignments
 # become a command of their own, and the script exits without running either
 # console. Which also reads as a desync.
+#
+# RIG_LATE=<secs> starts console 2 that much after console 1, the way two
+# people picking the room from the Lobby actually arrive. Console 1 has to WAIT
+# for its opponent that long, so it runs that much longer.
+late=${RIG_LATE:-0}
 for n in 1 2; do
     port=$([ "$n" = 1 ] && echo "$BOIP1" || echo "$BOIP2")
+    csecs=$([ "$n" = 1 ] && echo $((SECS + late)) || echo "$SECS")
     SNAPTICK="${SNAPTICK:-150}" RIG_HOLD="${RIG_HOLD:-}" \
     PLAY_WINDOW="${PLAY_WINDOW:-}" \
     PLAY_INJECT="$([ "$n" = 1 ] && echo "${PLAY_INJECT:-}")" \
-    SECS="$SECS" FUJINET_TCP="127.0.0.1:$port" \
+    SECS="$csecs" FUJINET_TCP="127.0.0.1:$port" \
         DMSYMS="$HERE/build/dmsyms.lua" \
         ./run.sh "rig/${RIGDIR:-fn}dodgem$n" "${RIG_LUA:-rig}" \
             < /dev/null > "build/rig/c$n.out" 2>&1 &
-    sleep 1
+    if [ "$n" = 1 ] && [ "$late" -gt 0 ]; then
+        echo "== console 2 in ${late}s =="
+        sleep "$late"
+    else
+        sleep 1
+    fi
 done
 wait_secs=$((SECS + 20))
 for _ in $(seq "$wait_secs"); do

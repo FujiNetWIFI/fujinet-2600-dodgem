@@ -886,6 +886,9 @@ relative to the skip now.
 
 ### 13.1 The real fix, not done
 
+**Done, in §16.** The bound described above was never the bound the code
+enforced, which is the first thing §16 is about.
+
 Pace the session against the boot bank's own display kernel — one poll per
 drawn frame — so a player can wait for an opponent for as long as they like
 with a stable picture and something on screen saying so. `src/dmdisp.inc` is in
@@ -1213,3 +1216,109 @@ Nineteen gates were green over a port that had never once run a match. Not one
 of them was wrong about what it measured; they measured agreement, and two
 consoles that are both broken in the same way agree perfectly. The only
 instrument that found it was a person looking at a screen.
+
+## 16. The wait that was not bounded, and the real cart it would have failed on
+
+Combat's first real cartridge came up `NO NETWORK / LOCAL PLAY`: a path no rig
+had ever run (no username appkey) sent a HELLO with no name. This port does not
+read a username at all, so that bug cannot happen here. Looking for its
+*class* — a path that only a real cartridge takes — found three things.
+
+### 16.1 Sixty-four polls, counted in the register FNGO spins on
+
+```
+DMSTW:  jsr DMNSTAT      ; -> FNBEG, FNPB, FNGO
+        ...
+        iny              ; DMSTPOLL polls, then give up
+        bne DMSTW
+```
+
+`FNGO` waits for ACKSEQ in an X-inside-Y loop that starts with `ldy #0`. MAME's
+cartridge model answers **inside the commit**, so `FNGO` saw the answer on its
+first look and came back with Y=0 every time. `iny` made it 1, and the loop
+never ended. The bounded, one-second wait of §13 was in fact unbounded in
+emulation. A rig with the second console twenty seconds late passed, after
+74,940 STATUS polls.
+
+A real cartridge forwards each transaction to its ESP32 and answers some
+milliseconds later. `FNGO`'s inner sweep is about 3 ms. A reply between ~3 and
+~6 ms comes back with Y=$FF, `iny` makes it zero, and the console **gives up
+after one poll**. It then plays alone with its socket still open. To the relay
+that is a console waiting for an opponent, so the next arrival is paired with
+it and stalls on inputs that will never come.
+
+`emu/rig.lua` now takes `CARTLAG_US`, which hides each new ACKSEQ for that many
+microseconds of *emulated* time. `make rig-late` is console 2 arriving twenty
+seconds late with a 4 ms lag. On the old code:
+
+```
+16:47:06 match: PLAYER1 (host) vs PLAYER2 ...    crc_ok 0
+  FAIL console 1 ran 0 ticks                      (ent=$C0: playing alone)
+```
+
+### 16.2 The fix is Combat's
+
+- **No budget.** The console waits for as long as an opponent takes, drawing
+  `WAITING FOR / AN OPPONENT`. Each STATUS poll draws at least one frame.
+- **`DMBGO`**, Combat's `CSGO`: the tail's `FNGO` launch, with the wait paced by
+  `CDFRAME` and counted in RAM (`CSDLY`, `FNCNT`), never in X or Y. Every
+  session transaction goes through it, including the appkey reads.
+- **`dmdisp.inc` is wired up**, with three changes. Overscan runs off the RIOT
+  timer, so the code between two frames is absorbed instead of added. Only the
+  top sixteen rows are drawn or blanked, because rows 16–20 of plane 5 are
+  the evicted game state (an assembly-time `ERROR` holds that). And the line
+  count is stock's: `make session-wait` measures 261 on all 900 waiting frames.
+- **CLOSE before giving up**, whenever the socket opened. Then `NO NETWORK /
+  LOCAL PLAY` for a second and a half. With no cartridge at all, the console
+  goes straight to the plain game as before, so `make det` still compares that
+  path with the 1980 ROM.
+- **The whole evicted block is seeded at boot**: DMDOTS, DMSAVB and DMDIFF. On a
+  cartridge booted from the Lobby or CONFIG, plane 5 holds their last screen,
+  which differs between the two consoles. MAME loads the ROM cold and never
+  shows it.
+
+### 16.3 The Lobby's path had never run
+
+The Lobby writes the room's URL to appkey 27 as a bare `TCP://host:port/`, and
+the console OPENs it as it stands, with no `N:`. Firmware master accepts a
+devicespec that names its own scheme, but no rig had ever booted through the
+key. `make rig-lobbykey` writes it exactly as the Lobby does and builds with a
+dead fallback endpoint, so a pass can only have come through the key. It passed
+first time.
+
+The opposite of Combat's endpoint trap holds here: `DMFALLB` streams `UENDPT`
+raw, so a hand-set `ENDPOINT` **must** carry the `N:`. Combat's adds it itself.
+
+### 16.4 Four harnesses that assumed the boot was instant
+
+The old boot drew no frames at all, so a single-console harness could treat
+"power-on" as "the game started". A boot that draws a second and a half of
+NO NETWORK broke that assumption in two ways, and neither was a ROM bug.
+
+- **`inputs`, `stall` and `slack` scheduled SELECT at machine frame 60.** That
+  is now inside the boot screens, the press never reached the game, and
+  `inputs` failed honestly ("$94 never reached the two-player variation").
+  The schedule now starts at the first switch to a bank that is not the boot
+  bank's. FN_HOT_BANK is the marker; `BANKBOOT` comes from the build.
+- **`det` ignored the cold clear by waiting one machine frame.** The clear
+  now runs at the handover, seconds in, so its CXCLR strobes were sampled as
+  frames stock never had. Stock's first sample has always been its *second*
+  game frame, because the clear and the whole first frame fit inside MAME's
+  first machine frame. The split now settles on its second VSYNC after the
+  handover, which is the same frame of the same game: 3000 frames
+  byte-identical, 2840 distinct states.
+- `run_det.sh`'s failure path ran `diff | head` under `pipefail`, and died of
+  SIGPIPE (exit 141) before it could print FAIL or say where.
+
+The stalled build's line histogram gained one 285-line frame. That is the
+handover from a drawn boot screen into the cold start, which the old boot,
+having drawn nothing, could not produce.
+
+### 16.5 After
+
+```
+rig-late       PASS   20 s apart, 4 ms replies, 0 CRC MISMATCH, ~850 ticks each
+rig-lobbykey   PASS   paired through appkey 27 alone
+session-wait   PASS   LINES 261:900
+```
+

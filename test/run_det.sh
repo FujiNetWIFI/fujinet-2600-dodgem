@@ -27,7 +27,7 @@ cp -f rom/dodgem.bin build/stock.bin
 SECS=$(( FRAMES / 60 + 8 ))
 
 run() {  # run <slot> <image> <split?> <out>
-    ( cd "$MAME" && DET_SPLIT=$3 DET_FRAMES=$FRAMES timeout $((SECS * 20 + 60)) \
+    ( cd "$MAME" && DMSYMS="$HERE/build/dmsyms.lua" DET_SPLIT=$3 DET_FRAMES=$FRAMES timeout $((SECS * 20 + 60)) \
         ./mame a2600 -skip_gameinfo -cartslot "$1" -cart "$HERE/build/$2" \
         -autoboot_script "$HERE/emu/det.lua" \
         -video none -sound none -nothrottle -seconds_to_run "$SECS" 2>/dev/null \
@@ -58,7 +58,9 @@ if diff -q <(grep "^DET " build/det_stock.txt) <(grep "^DET " build/det_split.tx
     echo "det: PASS -- $FRAMES frames byte-identical, $distinct distinct states"
 else
     n=$(diff <(grep "^DET " build/det_stock.txt) <(grep "^DET " build/det_split.txt) | grep -c '^<' || true)
-    first=$(diff <(grep "^DET " build/det_stock.txt) <(grep "^DET " build/det_split.txt) | head -2 | tail -1 | awk '{print $3}')
+    # `|| true`: under pipefail, head closing early SIGPIPEs diff, and the
+    # script died with 141 before it could say FAIL or where.
+    first=$(diff <(grep "^DET " build/det_stock.txt) <(grep "^DET " build/det_split.txt) | head -2 | tail -1 | awk '{print $3}' || true)
     echo "det: FAIL -- $n frames differ, first at frame $first" >&2
     exit 1
 fi

@@ -1,0 +1,32 @@
+# dodgem-relay.service -- the Dodge 'Em (Atari 2600) netplay relay on
+# fujinet.online:9603, registered with the FujiNet Lobby (appkey 27). Laid out
+# like Combat's beside it (/srv/atari2600, User=tschak).
+#
+#   make -C server/c strict
+#   sudo install -d -o tschak -g tschak /srv/atari2600
+#   sudo install -m 755 -o tschak -g tschak server/c/dodgem-relay /srv/atari2600/
+#   sudo install -m 644 server/dodgem-relay.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now dodgem-relay
+#   sudo ufw allow 9603/tcp
+#
+# --delay 2 is the only value the ROM accepts, and 3 the only variation.
+# SIGTERM (systemctl stop) sends the Lobby its "offline" POST first.
+[Unit]
+Description=Atari 2600 Dodge 'Em Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tschak
+Group=tschak
+WorkingDirectory=/srv/atari2600
+ExecStart=/srv/atari2600/dodgem-relay --port 9603 --delay 2 \
+    --lobby-url http://fujinet.online:8080/server \
+    --lobby-client-url tnfs://apps.irata.online/ATARI-2600/FUJINET/DodgeEm.bin
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

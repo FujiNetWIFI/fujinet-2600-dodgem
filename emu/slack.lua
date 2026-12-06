@@ -50,8 +50,20 @@ for k, t in pairs({ select = { ":SWB", "Select Game" }, reset = { ":SWB", "Reset
 end
 local function press(k, on) if F[k] then F[k]:set_value(on and 1 or 0) end end
 
+-- THE SCHEDULE STARTS WHEN THE GAME DOES, not at power-on. The boot bank draws
+-- its own screens first -- CONNECTING, then NO NETWORK for a second and a half
+-- when no relay answers -- and presses timed from power-on landed inside them
+-- and never reached the game (PORTING.md 16). The game has started at the first
+-- switch to any bank but the boot bank's; FN_HOT_BANK is $1D80+b.
+local BOOTBANK = dofile(os.getenv("DMSYMS") or "build/dmsyms.lua").BANKBOOT
+local ingame = false
+_G._sl_go = sp:install_write_tap(0x1D80, 0x1D8F, "go", function(off)
+    if off - 0x1D80 ~= BOOTBANK then ingame = true end
+end)
+
 local frame, done = 0, false
 _G._sl_f = emu.add_machine_frame_notifier(function()
+    if not ingame then return end
     frame = frame + 1
     press("select", (frame > 60 and frame < 70) or (frame > 110 and frame < 120))
     press("reset", frame > 170 and frame < 180)

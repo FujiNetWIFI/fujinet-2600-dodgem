@@ -51,7 +51,10 @@ CSAKREAD:
         jsr     FNBEG
         jmp     CSAKGO
 
-; CSAKCLOSE -- and a close that failed is not worth a screen.
+; CSAKCLOSE -- and a close that failed is not worth a screen. A tail call, and
+; every caller loads its own A afterwards: CSAKGET -> CSAKCLOSE -> CSAKGO ->
+; DMBGO -> CDFRAME is otherwise five return addresses, and the stack starts at
+; $FF with the netcode's scratch at $F9.
 CSAKCLOSE:
         lda     #FNDEVF
         sta     FNDEV
@@ -60,13 +63,12 @@ CSAKCLOSE:
         lda     #0
         sta     FNNPR
         jsr     FNBEG
-        jsr     CSAKGO
-        lda     #0
-        rts
+        jmp     CSAKGO
 
-; CSAKGO -- launch and check. The tail's blocking FNGO, not the display-paced
-; twin: this runs before there is anything on screen worth keeping.
-CSAKGO: jsr     FNGO
+; CSAKGO -- launch and check, through the session's display-paced DMBGO: the
+; CONNECTING screen is up by now, and a real cartridge takes milliseconds to
+; answer, which the tail's blocking FNGO spends with the picture rolling.
+CSAKGO: jsr     DMBGO
         cmp     #FNEOK
         bne     CSAKG9
         jsr     FNACK

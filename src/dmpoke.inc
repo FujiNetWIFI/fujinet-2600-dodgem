@@ -104,6 +104,9 @@ DMPOKE9:
         IF      (DMDOTSO&$FF)+8 > $FF
         ERROR   "DMDOTS is placed so that the dot row index carries"
         ENDIF
-        IF      (DMSAVBO&$FF)+6 > $FF
+        IF      (DMSAVBO&$FF)+8 > $FF  ; +8: dmboot.asm's seed reaches DMDIFF
         ERROR   "DMSAVB is placed so that the save-block index carries"
+        ENDIF
+        IF      DMDIFF <> DMSAVB+8
+        ERROR   "dmboot.asm seeds DMDIFF as DMSAVB+8, and it has moved"
         ENDIF

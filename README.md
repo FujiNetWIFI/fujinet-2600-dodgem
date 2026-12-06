@@ -16,7 +16,11 @@ make inputs       # the game no longer reads a console port at all
 make stall        # a stalled frame stalls the simulation and not the picture
 make sim          # the relay protocol, with no emulator anywhere
 make session      # one console, a real socket, a real HELLO
+make session-wait # ...and the WAITING screen: every frame stock's 261 lines
 make rig          # two consoles, one match, zero desyncs
+make rig-late     # the second arrives 20 s late, every reply held 4 ms the
+                  #   way a real cartridge holds it
+make rig-lobbykey # the room URL only from appkey 27, as the Lobby writes it
 make rig-repair   # break one on purpose; it has to notice, and it has to heal
 make rig-frames   # the raster IN A MATCH -- make frames measures a console
                   #   with no opponent, where the netcode never runs at all
@@ -25,6 +29,10 @@ make rig-switch   # ...and the synthetic SWCHB MEANS what the game thinks:
 
 make play         # not a gate: two windows, paired, playing
 make stop         # tear that down
+
+make relay-c      # the C relay, server/c/dodgem-relay
+make server-diff  # ...held byte for byte to the Python one
+SERVER=c make sim lobby rig   # any relay gate, against the C relay
 ```
 
 `TVSTD=ntsc` (the default) or `TVSTD=pal`. `TVSTD=secam` is refused, and for
@@ -44,17 +52,26 @@ is, and is gitignored too.
 
 `build.sh` needs Macroassembler AS (`asl`/`p2bin`, on `PATH` or in `~/asl`) and
 the firmware tree at `$FUJI_FIRMWARE` (default `~/Workspace/fn-2600`, on the
-`2600-experiment` branch). `run.sh` needs a MAME with
+`2600-experiment` branch; the shipped image was built and gated against
+fujinet-firmware master). `run.sh` needs a MAME with
 `pico/atari-2600/emu/apply.sh` applied, and anything touching the network needs
 a `fujinet-pc`.
 
 ## How it plays
 
 Each console runs its own copy. The FujiNet Lobby lists the room; picking it
-writes the relay's URL to an appkey and boots the ROM, which opens
-`N:TCP://host:9603/`, says HELLO, and waits. The relay pairs the first two
-consoles and tells each its role. With no Lobby key the ROM falls back to the
-endpoint baked in at build time; with no relay at all it is simply Dodge 'Em.
+writes the relay's URL to appkey 27 and boots the ROM, which opens it, says
+HELLO, and shows **WAITING FOR / AN OPPONENT** for as long as one takes. The
+relay pairs the first two consoles and tells each its role. With no Lobby key
+the ROM falls back to the endpoint baked in at build time. With no relay it
+says **NO NETWORK / LOCAL PLAY** and is simply Dodge 'Em; with no FujiNet at
+all it is Dodge 'Em from the first frame.
+
+The live room is `fujinet.online:9603`, run by `server/dodgem-relay.service`
+from the C relay in `server/c/`, and the ROM is
+`tnfs://apps.irata.online/ATARI-2600/FUJINET/DodgeEm.bin`, built with
+`ENDPOINT="N:TCP://fujinet.online:9603/" ./build.sh`. The `N:` belongs in it:
+the ROM streams the endpoint as it stands.
 
 **Only variation 3 is a match.** SELECT walks `$94`'s mode bits `00 → 80 → C0`,
 and only the last gives the second player a car to drive: the players alternate

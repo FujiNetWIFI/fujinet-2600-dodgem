@@ -8,9 +8,16 @@
 ;
 ; COPIED, NOT RE-DERIVED. The timing constants below are the coordinates of a
 ; ONE PIXEL WIDE window, found by byte-comparing the raster against the renderer
-; rather than by eye, and every wrong setting still looks like text. The one
-; change is structural: fujidisp's DLOOP draws frames forever, and the session
-; has to poll a socket between them, so this draws ONE frame and returns.
+; rather than by eye, and every wrong setting still looks like text. Three
+; changes, all structural:
+;
+;   * fujidisp's DLOOP draws frames forever, and the session has to poll a
+;     socket between them, so this draws ONE frame and returns.
+;   * The overscan is the RIOT TIMER, not a WSYNC count. The caller's code runs
+;     between two frames -- a transaction's setup, a poll -- and a counted
+;     overscan adds every line of it to the frame. The timer absorbs it.
+;   * Only the top CDROWS rows are drawn, and only they are ever written: rows
+;     16-20 of plane 5 hold the evicted game state (dmdefs.inc).
 
 ; ---------------- kernel timing constants ----------------
 ; The 48-pixel block is six player copies 2.67 cycles apart and the kernel's
@@ -30,38 +37,41 @@ CDTP3   EQU     $1980
 CDTP4   EQU     $1A00
 CDTP5   EQU     $1A80
 
-CDLINES EQU     FNTROW*FNTCLH   ; 21 rows of 6 scanlines = 126
+; SIXTEEN ROWS, NOT TWENTY-ONE. Plane 5 is $1A80-$1AFF, one byte per kernel
+; line, and the evicted DMDOTS/DMSAVB/DMDIFF sit at its offset $60 -- line 96,
+; text row 16. Rendering row 16 or below would overwrite the game's dot bitmap
+; with glyphs, and DRAWING it would put that state on the screen as pixels.
+CDROWS  EQU     16
+CDLINES EQU     CDROWS*FNTCLH   ; 96
+        IF      CDLINES > DMDOTS-$1A80
+        ERROR   "the boot screen's rows reach the evicted state in plane 5"
+        ENDIF
 
-; STOCK TENNIS MEASURES 262 LINES VSYNC-to-VSYNC, and the boot bank has to
-; match it -- not because the splash screen matters, but because the
-; peer-left screen appears in the MIDDLE of a session, long after `make frames`
-; stops excusing the handover frames. A screen of a different length there
-; should be a real finding about a real change, not a permanent discrepancy
-; that was nobody's bug and that everyone learns to ignore.
+; STOCK DODGE 'EM MEASURES 261 LINES VSYNC-to-VSYNC on most frames, and these
+; screens match it: a player can wait here for as long as an opponent takes,
+; and a picture of a different length is one the television has to re-lock to
+; at the handover.
 ;
-; 29, NOT Combat's 30. A frame is measured from one VSYNC WRITE to the next and
-; that write sits inside a line of its own, so the arithmetic and the
-; measurement differ by one: 3 + 37 + 33 + 126 + 33 + 29 = 261 counted, 262
-; measured. `make frames` is what says which.
-;
-; The original note, kept because it is the rule and not the number:
-; the peer-left screen appears in the MIDDLE of a session, long after
-; `make frames` stops excusing the handover, and a screen of a different length
-; there would be a real finding about a real change of frame length.
-;
-; 30, not 31. The arithmetic says 3 + 37 + 33 + 126 + 33 + 30 = 262 and the
-; measurement says 263, because a frame is measured from one VSYNC WRITE to the
-; next and that write sits inside a line of its own. The measurement is the one
-; that matters; `make frames` is what settled it.
+; 27, NOT THE 28 THE ARITHMETIC SAYS. 3 + 37 + 48 + 96 + 48 + 28 is 260, and
+; the WAITING screen measured 262 on all of 900 frames: one line for the VSYNC
+; write sitting inside a line of its own, one for the WSYNC that ends the timer
+; wait. 27 measures 261. `SESS_LUA=frames test/run_sess.sh` is what settles it.
 CDVBL   EQU     37
-CDOS    EQU     29
-CDPAD   EQU     (192-CDLINES)/2 ; 33 above and below
+CDOS    EQU     27              ; overscan lines, run off the RIOT timer
+CDOSTIM EQU     (CDOS*76)/64    ; 32 -> 2048 cycles; the WSYNC that ends the
+                                ;   wait rounds it up to the line boundary
+CDPAD   EQU     (192-CDLINES)/2 ; 48 above and below
 
 ; Two cells, both free in this bank: the boot bank runs before a match and the
 ; lockstep's are not live yet.
 CDSAVSP EQU     DMADV
 CDPAD3  EQU     DMTMP
-CDPTR   EQU     FNPTRL          ; the string being rendered
+; The string being rendered, and the one GAME cell the boot bank touches: a
+; pointer has to be two bytes in a row, and no pair of the netcode's cells is
+; dead for the whole session. $80-$81 are swept by DMZERO at the networked
+; handover and by the stock clear at the cold one, so nothing survives into
+; the game.
+CDPTR   EQU     $80
 
 ; ---------------------------------------------------------------------------
 ; CDINIT -- TIA setup and player positioning. Once.
@@ -75,6 +85,8 @@ CDINIT:
         lda     #CDVDEL
         sta     VDELP0
         sta     VDELP1
+        lda     #1              ; expire at once, so the first CDFRAME does
+        sta     TIM64T          ;   not wait out whatever the timer held
         lda     #$0E            ; white
         sta     COLUP0
         sta     COLUP1
@@ -115,6 +127,12 @@ CDINIT:
 ; ---------------------------------------------------------------------------
 ; CDFRAME -- draw ONE frame of text, then return.
 CDFRAME:
+; Wait out the overscan the previous frame armed. TIMINT bit 7, not INTIM: past
+; an underflow the RIOT keeps counting and INTIM reads large again, which is
+; the phantom-band bug PORTING.md 14.3 is about.
+CDOSW:  bit     TIMINT
+        bpl     CDOSW
+        sta     WSYNC
         lda     #2
         sta     VSYNC
         sta     WSYNC
@@ -188,10 +206,8 @@ CDPADB: sta     WSYNC
 
         lda     #2
         sta     VBLANK
-        ldx     #CDOS
-CDOSLP: sta     WSYNC
-        dex
-        bne     CDOSLP
+        lda     #CDOSTIM        ; the overscan runs while the caller does
+        sta     TIM64T          ;   whatever it does between frames
         rts
 
 ; ---------------------------------------------------------------------------
@@ -209,11 +225,12 @@ CDSAY1: lda     (CDPTR),y       ; an indirect LOAD is legal; it is indirect
         bne     CDSAY1
 CDSAY2: jmp     FNENDR
 
-; CDBLANK -- clear every row. A screen change has to erase what was there: the
-; cartridge keeps the planes, so a shorter message leaves the tail of a longer
-; one behind it.
+; CDBLANK -- clear the rows this screen draws, and ONLY those (CDROWS). A
+; screen change has to erase what was there: the cartridge keeps the planes, so
+; a shorter message leaves the tail of a longer one behind it -- and a Lobby
+; boot leaves the Lobby's whole screen.
 CDBLANK:
-        ldx     #FNTROW-1
+        ldx     #CDROWS-1
 CDBL1:  txa
         jsr     FNROWA
         jsr     FNENDR

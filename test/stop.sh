@@ -39,6 +39,7 @@ if [ -f build/play/relay.pid ]; then
     rm -f build/play/relay.pid
 fi
 pkill -f "dodgem_relay_server.py.*--port $RELAY_PORT" 2>/dev/null || true
+pkill -f "server/c/dodgem-relay.*--port $RELAY_PORT" 2>/dev/null || true
 
 for pid in $(pgrep -x fujinet 2>/dev/null || true); do
     case "$(readlink -f "/proc/$pid/cwd" 2>/dev/null)" in

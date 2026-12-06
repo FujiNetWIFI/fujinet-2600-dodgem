@@ -19,7 +19,7 @@ MAME=${MAME:-$HOME/Workspace/mame}
 SECS=$(( FRAMES / 60 + 8 ))
 DMGATE=$(grep -oE '^DMGATE  EQU +[0-9]+' src/dmdefs.inc | grep -oE '[0-9]+$')
 
-( cd "$MAME" && FRAME_COUNT=$FRAMES timeout $((SECS * 20 + 60)) \
+( cd "$MAME" && DMSYMS="$HERE/build/dmsyms.lua" FRAME_COUNT=$FRAMES timeout $((SECS * 20 + 60)) \
     ./mame a2600 -skip_gameinfo -cartslot fujinet -cart "$HERE/build/dodgem.bin" \
     -autoboot_script "$HERE/emu/slack.lua" \
     -video none -sound none -nothrottle -seconds_to_run "$SECS" 2>/dev/null \

@@ -18,20 +18,29 @@
 
 STARTLEN EQU    15              ; len + type + 13 bytes of START payload
 
-; How many times to ask the relay whether it has paired us.
+; NO POLL BUDGET. The console waits for an opponent for as long as one takes,
+; drawing WAITING FOR / AN OPPONENT a frame at a time, as Combat does. Two
+; people picking the room from the Lobby arrive seconds or minutes apart.
 ;
-; EACH POLL IS A BLOCKING TRANSACTION AND COSTS ROUGHLY A FRAME, and while it
-; runs the console is not drawing one -- `make frames` measured 358 frames of
-; 421 lines during a boot with no relay listening, against stock's steady 261.
-; So this is a budget, not a patience setting: about a second of waiting for a
-; relay that is not there, and instant when one is, because pairing happens the
-; moment the second console connects.
-;
-; The real answer is to pace the wait against the boot bank's own display
-; kernel -- one poll per drawn frame -- so a player can wait for an opponent
-; for as long as they like with a stable picture. dmdisp.inc is here for that
-; and is not wired up yet; see PORTING.md 13.
-DMSTPOLL EQU    64
+; The budget this replaces was 64 polls counted in Y -- and FNGO spins on Y.
+; MAME's cart answers inside the commit, so FNGO came back with Y=0 and the
+; wait never ended; a real cart answering in ~3-6 ms came back with Y=$FF and
+; the console gave up after ONE poll, played alone, and left its socket open
+; for the relay to pair the next arrival with. `make rig-late` is that case:
+; PORTING.md 16.
+
+; Frames per FNTMO quantum, the same ~0.57 s the tail's spin loop measures out.
+DMQUANT EQU     34
+
+; The screens. SAY renders a string into a text row: two stores and a call.
+SAY     MACRO   row,str
+        lda     #(str)&$FF
+        sta     CDPTR
+        lda     #(str)>>8
+        sta     CDPTR+1
+        lda     #row
+        jsr     CDSAY
+        ENDM
 
 ; ---------------------------------------------------------------------------
 ; DMBENT -- the boot bank's entry. DMCOLD in the tail arms the cartridge and
@@ -54,9 +63,19 @@ DMBENT:
         jsr     FNCHK           ; Z set if 'F','N' is there
         beq     DMB1
         lda     #FNENOC
-        bne     DMSLOCE         ; no cartridge at all
+        jmp     DMSLOCE         ; no cartridge at all: no screen, the plain game
 
 DMB1:
+; A cartridge is answering, so there is a screen to draw from here on. Only
+; then: a console with no FujiNet behind it goes straight to the game exactly
+; as it always did, and `make det` compares that path against the 1980 ROM.
+        jsr     CDINIT
+        jsr     CDBLANK
+        SAY     1,STTITL
+        SAY     3,STNET
+        SAY     8,STCONN
+        jsr     CDFRAME
+
 ; The room's URL, out of appkey 27 and into path buffer 0. It never touches
 ; console RAM: a URL is sixty-four bytes against the seventeen this netcode
 ; owns, so it goes from the reply window straight into the cartridge's own
@@ -87,11 +106,13 @@ DMB1:
 
 DMB2:
         jsr     DMOPEN
-        bcc     DMSLOCF
+        bcc     DMSLOCF         ; nothing opened, so nothing to close
         jsr     DMHELLO
-        bcc     DMSLOCF
+        bcc     DMSLOCC
+        SAY     8,STWAIT
+        SAY     10,STOPP
         jsr     DMSTART
-        bcc     DMSLOCF
+        bcc     DMSLOCC
 
 ; ---- paired. Seed the lockstep and hand over ----
 ;
@@ -138,8 +159,29 @@ DMB2:
         jmp     DMHAND
 
 ; ---- every failure arrives here ----
+;
+; CLOSE FIRST, IF ANYTHING IS OPEN. A console that gives up and plays alone
+; with its socket still up is, to the relay, a console waiting for an opponent:
+; it pairs the next arrival with it, and that player's match stalls on inputs
+; that will never come.
+DMSLOCC:
+        jsr     DMCLOSE
 DMSLOCF:
         lda     #FNEBAD
+        sta     DMERR
+; ...and SAY so, for a second and a half. A cartridge with no network is still a
+; Dodge 'Em cartridge, but a player who chose a network game is owed the reason
+; it started without them -- and it is the one clue a real-cart report carries.
+        jsr     CDBLANK
+        SAY     1,STTITL
+        SAY     8,STNONET
+        SAY     10,STALONE
+        lda     #90
+        sta     CSDLY           ; NOT in X or Y: CDFRAME uses both
+DMSLW:  jsr     CDFRAME
+        dec     CSDLY
+        bne     DMSLW
+        jmp     DMSLOC
 DMSLOCE:
         sta     DMERR
 DMSLOC:
@@ -319,14 +361,12 @@ DMHN:   lda     DMNAME,x
 ; uses belongs to a match.
 ; ---------------------------------------------------------------------------
 DMSTART:
-        ldy     #256-DMSTPOLL
 DMSTW:
-        jsr     DMNSTAT         ; how many bytes are waiting?
-        bcc     DMSTF
-        cmp     #STARTLEN
+        jsr     DMNSTAT         ; how many bytes are waiting? Each poll draws
+        bcc     DMSTF           ;   at least one frame inside DMBGO, so this
+        cmp     #STARTLEN       ;   loop IS the WAITING screen
+        bcc     DMSTW
         bcs     DMSTR
-        iny
-        bne     DMSTW           ; DMSTPOLL polls, then give up and play alone
 DMSTF:  clc
         rts
 
@@ -341,7 +381,7 @@ DMSTR:
         lda     #STARTLEN
         ldx     #0
         jsr     FNPW
-        jsr     FNGO
+        jsr     DMBGO
         cmp     #FNEOK
         bne     DMSTF
         jsr     FNACK
@@ -383,7 +423,7 @@ DMNSTAT:
         jsr     FNPB
         lda     #0
         jsr     FNPB
-        jsr     FNGO
+        jsr     DMBGO
         cmp     #FNEOK
         bne     DMNSF
         jsr     FNACK
@@ -392,7 +432,13 @@ DMNSTAT:
         lda     FNRPLY+NSDEVST  ; nDevStatus_t; SUCCESS is 1, not 0, and it is
         cmp     #1              ;   the only place a dead socket shows
         bne     DMNSF
+; Unsigned, and BOTH bytes: 256 waiting has a low byte of zero.
+        lda     FNRPLY+NSAVHI
+        bne     DMNSBIG
         lda     FNRPLY+NSAVLO
+        sec
+        rts
+DMNSBIG: lda    #$FF
         sec
         rts
 DMNSF:  clc
@@ -400,7 +446,7 @@ DMNSF:  clc
 
 ; DMGOOK -- launch, and turn both layers of "did it work" into the carry.
 DMGOOK:
-        jsr     FNGO
+        jsr     DMBGO
         cmp     #FNEOK
         bne     DMGOF
         jsr     FNACK           ; $06 ACK or $15 NAK: the SERVER's answer, as
@@ -410,3 +456,68 @@ DMGOOK:
         rts
 DMGOF:  clc
         rts
+
+; ---------------------------------------------------------------------------
+; DMBGO -- the tail's FNGO, paced by the display instead of by a spin loop.
+; Returns A = FNE* (0 = the transaction completed), as FNGO does.
+;
+; The launch is identical to the tail's and has to be: the next sequence number
+; comes from the CARTRIDGE'S OWN persisted ACKSEQ + 1, never a counter in RAM,
+; because a console RESET restarts this client without resetting the cartridge.
+;
+; ONE FRAME BEFORE THE FIRST LOOK. In emulation the cartridge answers inside
+; the commit itself, so without it a whole transaction and the next one's setup
+; pile into a single frame. On a cartridge the answer takes milliseconds, and
+; the frame is where they go.
+;
+; NOTHING IS COUNTED IN X OR Y. CDFRAME spends both; the frame count lives in
+; CSDLY and the quanta in FNCNT. The bounded wait this session used to have was
+; counted in a register that FNGO spins on, and on a real cartridge that ended
+; it after one poll (PORTING.md 16).
+DMBGO:  lda     FNACKS
+        clc
+        adc     #1
+        bne     DMBG1
+        lda     #1              ; 0 is reserved as "never used"
+DMBG1:  sta     FNSEQ
+        ldx     #FR_SEQ
+        jsr     FNRW            ; launching it is this single commit
+        lda     FNTMO
+        sta     FNCNT
+DMBG2:  lda     #DMQUANT
+        sta     CSDLY
+DMBG3:  jsr     CDFRAME
+        lda     FNACKS          ; ACKSEQ is published LAST, after the reply
+        cmp     FNSEQ
+        beq     DMBG5
+        dec     CSDLY           ; RAM, not the control page: an RMW is fine
+        bne     DMBG3
+        dec     FNCNT
+        bne     DMBG2
+        lda     #FNEWAIT
+        rts
+DMBG5:  lda     FNERR
+        rts
+
+; ---------------------------------------------------------------------------
+; DMCLOSE -- N: CLOSE, best effort. No parameters, no payload, and nothing to
+; do about a failure: the fallback that called it is already playing alone.
+DMCLOSE:
+        lda     #NETDEV
+        sta     FNDEV
+        lda     #NCCLOSE
+        sta     FNCMD
+        lda     #0
+        sta     FNNPR
+        jsr     FNBEG
+        jmp     DMGOOK
+
+; ---------------------------------------------------------------------------
+; The screens. Twelve columns is the whole width, so nothing here is longer.
+STTITL: DB      "DODGE EM",0
+STNET:  DB      "NET PLAY",0
+STCONN: DB      "CONNECTING",0
+STWAIT: DB      "WAITING FOR",0
+STOPP:  DB      "AN OPPONENT",0
+STNONET: DB     "NO NETWORK",0
+STALONE: DB     "LOCAL PLAY",0

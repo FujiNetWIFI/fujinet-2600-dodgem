@@ -362,7 +362,7 @@ rm -f build/dmtail.p
 # moved and reported nought rounds while 588 completed.
 python3 tools/mksyms.py build/dmg0.lst build/dmsyms.lua \
     DMENT DMERR DMTICK DMNST DMRWAT DMCRCV DMADV DMLOC0 DMRIN0 \
-    DMSWA DMSWB DMTR4 DMTR5
+    DMSWA DMSWB DMTR4 DMTR5 FNACKS BANKBOOT
 
 python3 tools/dmstack.py build/dmg0.lst build/dmg1.lst build/dmg2.lst \
     build/dmg3.lst build/dmboot.lst

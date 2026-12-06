@@ -47,6 +47,28 @@ local SNAPTICK = tonumber(os.getenv("SNAPTICK") or "150")
 
 local sp = manager.machine.devices[":maincpu"].spaces["program"]
 
+-- CARTLAG_US: A REAL CARTRIDGE DOES NOT ANSWER INSIDE THE COMMIT.
+--
+-- MAME's cart model runs the whole round trip synchronously, so ACKSEQ already
+-- matches on the console's first look. The cart on a real console forwards the
+-- packet to its ESP32 and answers some milliseconds later, and code that only
+-- works when the answer is instant -- a loop counter kept in a register FNGO
+-- also spins on -- passes every rig and fails on the first real cartridge.
+-- This hides each new ACKSEQ for that many microseconds of EMULATED time.
+local LAG = (tonumber(os.getenv("CARTLAG_US") or "0") or 0) / 1e6
+if LAG > 0 then
+    local shown, seen, t0 = nil, nil, 0
+    _G._rg_lag = sp:install_read_tap(SYM.FNACKS, SYM.FNACKS,
+                                     "cartlag", function(off, data, mask)
+        if shown == nil or data == shown then shown = data; return nil end
+        local now = manager.machine.time:as_double()
+        if data ~= seen then seen = data; t0 = now end
+        if now - t0 < LAG then return shown end
+        shown = data
+        return nil
+    end)
+end
+
 local swb = manager.machine.ioport.ports[":SWB"]
 local SW = { ["Reset Game"]  = swb and swb.fields["Reset Game"],
              ["Select Game"] = swb and swb.fields["Select Game"] }

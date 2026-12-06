@@ -23,7 +23,7 @@ DET_FRAMES    ?= 3000
 FRAME_COUNT   ?= 1500
 FRAME_COUNT_IN ?= 1800
 
-.PHONY: all disasm verify-org defs zp phase anchors banks probe echo dodgem frames inputs slack stall det sim lobby session rig rig-hold rig-repair ladder clean
+.PHONY: all disasm verify-org defs zp phase anchors banks probe echo dodgem frames inputs slack stall det sim lobby session session-wait rig rig-hold rig-repair rig-late rig-lobbykey ladder clean relay-c relay-c-strict relay-c-asan server-diff
 
 all: dodgem
 
@@ -150,6 +150,26 @@ slack: dodgem
 sim:
 	python3 tools/dm_client_sim.py
 
+# The C relay. server/dodgem_relay_server.py stays canonical; this binary is a
+# transliteration of it (Combat's, with this game's port, appkey, names and
+# variation rule), and `make server-diff` is what keeps it honest. Every gate
+# that starts a relay takes SERVER=c to run this one instead:
+#
+#   make relay-c && SERVER=c make sim lobby rig
+#
+relay-c:
+	$(MAKE) -C server/c
+relay-c-strict:
+	$(MAKE) -C server/c strict
+relay-c-asan:
+	$(MAKE) -C server/c asan
+
+# The differential: both relays through identical scripted scenarios, with
+# every frame the clients receive and every line the servers log compared byte
+# for byte. A non-empty diff is a bug in the C port.
+server-diff: relay-c
+	python3 tools/server_diff.py
+
 # The Lobby registration contract, against a MOCK on an ephemeral port.
 # NEVER production: this family has rewritten a machine-wide appkey by
 # pointing a test at the real Lobby before now.
@@ -172,6 +192,12 @@ stall: dodgem
 session: dodgem
 	SECS=$(SECS) test/run_sess.sh
 
+# ...and the screen a player waits at. One console cannot pair, so after the
+# boot every frame is WAITING FOR / AN OPPONENT, and every one of them has to
+# be the length stock measures: a player may sit here for minutes.
+session-wait: frames
+	SECS=25 SESS_LUA=frames FRAME_SKIP=60 FRAME_COUNT=900 test/run_sess.sh
+
 # ---------------------------------------------------------------- M6
 # Two consoles, two fujinet-pc, one relay, one match. The first gate that
 # exercises the transport and the mixer at all -- everything below it proves
@@ -182,6 +208,26 @@ session: dodgem
 # to have REACHED the snapshot tick and to have run hundreds of them.
 rig: dodgem
 	SECS=$(SECS) test/run_rig.sh
+
+# TWO PEOPLE DO NOT ARRIVE IN THE SAME SECOND, AND A REAL CART DOES NOT ANSWER
+# INSIDE THE COMMIT. Console 2 starts twenty seconds after console 1, the way
+# two players picking the room from the Lobby really turn up, and every reply
+# is held back 4 ms the way a cartridge's round trip to its ESP32 holds it.
+#
+# The pairing wait counted its polls in Y, which FNGO spins on. MAME's cart
+# answers at once, so FNGO came back with Y=0 every time and the wait never
+# ended; any reply between ~3 and ~6 ms comes back with Y=$FF, and the console
+# gave up after ONE poll -- played alone, and left its socket open for the
+# relay to pair the next arrival with. Every rig passed it.
+rig-late: dodgem
+	SECS=$(SECS) RIG_LATE=20 CARTLAG_US=4000 test/run_rig.sh
+
+# THE LOBBY'S PATH. The Lobby writes the room's URL to appkey 27 as a bare
+# "TCP://host:port/" and boots the ROM; the console OPENs it as it stands. The
+# rig builds with a dead fallback endpoint, so a pass can only have come
+# through the key.
+rig-lobbykey: dodgem
+	SECS=$(SECS) RIG_LOBBYKEY=1 test/run_rig.sh
 
 # ...with SELECT held down for the whole run: the variation must walk
 # identically on both consoles, which it can only do if it is on the wire.
@@ -221,7 +267,7 @@ rig-play: dodgem
 rig-inputs: dodgem
 	SECS=$(SECS) RIG_LUA=inputs test/run_rig.sh
 
-ladder: defs verify-org zp phase anchors banks probe dodgem frames inputs slack stall det sim lobby session rig rig-switch rig-frames rig-play
+ladder: defs verify-org zp phase anchors banks probe dodgem frames inputs slack stall det sim lobby session session-wait rig rig-late rig-lobbykey rig-switch rig-frames rig-play
 
 defs:
 	./build.sh defs
