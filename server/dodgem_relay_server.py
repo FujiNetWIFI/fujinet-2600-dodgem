@@ -482,9 +482,9 @@ class LobbyPublisher(threading.Thread):
     growing pingage. So the keepalive re-POST is what keeps the room honest, and
     the offline POST on shutdown is what takes it away.
 
-    The platform string must be "a2600" -- that is what the 2600 Lobby client
-    queries (`/view?bin=2&platform=a2600`), and a row published under any other
-    spelling simply never appears in it.
+    The platform string must be "atari2600" -- that is what the 2600 Lobby
+    client queries (`/games?bin=1&platform=atari2600`, an exact match), and a
+    row published under any other spelling simply never appears in it.
     """
 
     KEEPALIVE = 300.0
@@ -505,7 +505,7 @@ class LobbyPublisher(threading.Thread):
             "status": "online",
             "maxplayers": 2,
             "curplayers": 0,
-            "clients": [{"platform": "a2600", "url": args.lobby_client_url}],
+            "clients": [{"platform": "atari2600", "url": args.lobby_client_url}],
         }
 
     def update(self, curplayers):

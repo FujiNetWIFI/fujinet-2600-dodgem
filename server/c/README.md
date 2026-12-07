@@ -227,6 +227,6 @@ file* (`frame_build`, `relay_log`, `accept_client`, `service`, `handle`,
 between them is mechanical — keep it that way.
 
 `src/lobby.{c,h}` is the Intellivision port's publisher thread with three
-changes: the platform string is `a2600`, `--lobby-url` is the **complete**
+changes: the platform string is `atari2600`, `--lobby-url` is the **complete**
 endpoint rather than a base to which `/server` is appended, and the log lines
 match this family's wording.

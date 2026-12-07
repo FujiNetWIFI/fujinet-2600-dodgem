@@ -6,7 +6,7 @@ said, and a server that stops POSTing stays in every client's list for ever
 with a growing pingage. So three things have to be true, and none of them is
 visible by looking at the code:
 
-  * the registration POST carries platform "a2600" -- that is what the 2600
+  * the registration POST carries platform "atari2600" -- what the 2600
     Lobby client queries, and a row published under any other spelling simply
     never appears in it
   * a keepalive re-POST happens unprompted, or the room goes stale
@@ -110,8 +110,8 @@ def main():
               "it publishes a nonzero appkey (the Lobby rejects zero)")
         check(p.get("maxplayers") == 2, "it publishes two seats")
         clients = p.get("clients") or [{}]
-        check(clients[0].get("platform") == "a2600",
-              'the platform is "a2600" -- what the 2600 Lobby client queries')
+        check(clients[0].get("platform") == "atari2600",
+              'the platform is "atari2600" -- what the 2600 Lobby client queries')
         check(bool(clients[0].get("url")), "a client URL is published for it")
         check(bool(p.get("serverurl")), "a server URL is published")
 

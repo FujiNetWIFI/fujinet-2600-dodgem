@@ -14,9 +14,9 @@
  * The emitted JSON is byte-identical to what json.dumps() produces for the
  * Python payload dict: same key order, ", " and ": " separators, one line.
  *
- * The platform string must be "a2600" -- that is what the 2600 Lobby client
- * queries (/view?bin=2&platform=a2600), and a row published under any other
- * spelling simply never appears in it.
+ * The platform string must be "atari2600" -- that is what the 2600 Lobby
+ * client queries (/games?bin=1&platform=atari2600, an exact match), and a
+ * row published under any other spelling simply never appears in it.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -122,7 +122,7 @@ static int render_json(const struct lobby *l, char *buf, size_t sz)
         "{\"game\": \"%s\", \"appkey\": %d, \"server\": \"%s\", "
         "\"region\": \"%s\", \"serverurl\": \"%s\", \"status\": \"%s\", "
         "\"maxplayers\": %d, \"curplayers\": %d, "
-        "\"clients\": [{\"platform\": \"a2600\", \"url\": \"%s\"}]}",
+        "\"clients\": [{\"platform\": \"atari2600\", \"url\": \"%s\"}]}",
         g, l->appkey, s, r, su, l->offline ? "offline" : "online",
         l->maxplayers, l->curplayers, cu);
     return (n < 0 || (size_t)n >= sz) ? -1 : 0;
