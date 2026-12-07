@@ -94,8 +94,8 @@ PROTO = 2                   # 2 put the television standard between the version
                             # byte and the name, which is a payload SHAPE change
 TV_NTSC, TV_PAL, TV_SECAM = 0, 1, 2
 TV_NAME = {TV_NTSC: "NTSC", TV_PAL: "PAL", TV_SECAM: "SECAM"}
-DEFAULT_DELAY = 2           # ticks. A tick is DMK = 4 frames here, so the
-                            # delay is 8 frames, about 133 ms, symmetric. The
+DEFAULT_DELAY = 2           # ticks. A tick is DMK = 8 frames here, so the
+                            # delay is 16 frames, about 267 ms, symmetric. The
                             # ROM validates it against its own DMD and refuses
                             # a START that disagrees, so the two cannot drift.
 MAX_TX_BACKLOG = 64 * 1024
@@ -562,8 +562,7 @@ def main():
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9603)
     ap.add_argument("--delay", type=int, default=DEFAULT_DELAY,
-                    help="input delay in ticks (a tick is 4 frames here, and "
-                         "a transaction was measured at 3)")
+                    help="input delay in ticks (a tick is 8 frames here)")
     ap.add_argument("--variation", type=int, default=3,
                     help="the variation a match starts on. ONLY 3 is offered: "
                          "$94's mode bits walk 00 -> 80 -> C0 and only the "

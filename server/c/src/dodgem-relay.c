@@ -95,7 +95,7 @@ enum {
 #define TV_PAL                  1
 #define TV_SECAM                2
 
-#define DEFAULT_DELAY           2   /* ticks; DMK = 4 frames a tick, ~133 ms */
+#define DEFAULT_DELAY           2   /* ticks; DMK = 8 frames a tick, ~267 ms */
 #define VARIATION_ONLY          3   /* the only one with two drivers */
 
 #define MAX_TX_BACKLOG    (64 * 1024)
@@ -1096,7 +1096,7 @@ static void usage(FILE *f)
 "  --host ADDR              bind address (default 0.0.0.0)\n"
 "  --port N                 listen port (default 9603)\n"
 "  --delay N                input delay in ticks (default %d; a tick is\n"
-"                           4 frames here)\n"
+"                           8 frames here)\n"
 "  --variation N            must be %d: the only variation where both\n"
 "                           players drive (PORTING.md 6.1)\n"
 "  --lobby-url URL          e.g. http://lobby.fujinet.online:8080; off by\n"

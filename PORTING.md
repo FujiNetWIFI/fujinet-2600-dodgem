@@ -1322,3 +1322,118 @@ rig-lobbykey   PASS   paired through appkey 27 alone
 session-wait   PASS   LINES 261:900
 ```
 
+
+## 17. The first real match: the attract demo, on a rhythm
+
+A real 2600 with a cart against the FujiNet Go 2600 desktop, both on the same
+LAN, through fujinet.online. The relay paired them and the match ran for 65
+seconds. Neither stick steered anything, and the cars paused on a regular
+rhythm. The relay's tick 113 arrived about eleven seconds in: roughly 10 ticks
+a second, against 15.
+
+### 17.1 The match never started
+
+The networked handover enters the game bank's cold path, and stock's cold path
+leaves Dodge 'Em in its **attract demo**. The cars drive themselves there, and
+no stick does anything. Stock wants SELECT twice and then RESET before both
+players have a car. Nothing in a match did that:
+
+- `DMMODE` and `DMLEVEL`, the whitelist, were defined in dmdefs.inc and used
+  nowhere.
+- `src/dmstart.inc`, which looked like it set up a networked start, is a
+  sibling's cold path that is built into nothing.
+
+A `rig-play` dump of the shipped ROM: `$95` bit 7, the attract flag, was set on
+both consoles from the first tick to the last. The lane cells `$9E`/`$A5` never
+changed. `$94` never left mode 00. The harness meant to press RESET at ticks
+30–40, but it counted ticks from whatever was in RAM at boot, and the window
+never came round. Every gate compared the two consoles with each other, and two
+consoles both running the demo agree perfectly.
+
+**The match starts itself now:**
+- The handover arms `DME_RSY` on both consoles.
+- `DMCAP` holds that press until `$86`, stock's switch debounce (30 frames after
+  the cold path), has run out. Otherwise the press would land on a game that is
+  ignoring the switches.
+- The wire ANDs the two RESETs, so both consoles start on the same tick.
+- At the head of the vblank band, `DMMIXV` pins `$94` to `$C0` and `$96` to
+  `$B8` whenever that ANDed RESET is down: a human's RESET, a repair's, or the
+  start. Stock's RESET handler then starts the game on variation 3.
+
+**`make rig-steer`** asserts values, not agreement. It runs three matches in
+which nobody touches a switch: the host's stick only, the guest's only, and
+nobody's. Each must start itself on variation 3. Each stick alone must change
+lanes (18–21 changes in about 1150 ticks), and with no hand on a stick no lane
+may change.
+
+### 17.2 The rhythm
+
+Lockstep runs at about *delay ÷ one-way path* (Ballblazer's rule). The delay
+was DMD × DMK = 8 frames.
+
+`make rig-wan` is the first rig with a path in it:
+- netem puts 20 ± 3 ms each way on the relay's port. That is the 41 ms round
+  trip measured from here to fujinet.online, in a namespace of the rig's own
+  (`unshare -rn`, so no sudo).
+- `CARTLAG_US` hides each new ACKSEQ for that many microseconds of emulated
+  time. MAME answers inside the commit; a cartridge answers after its trip to
+  the ESP32.
+
+The shipped ROM ran at **68%**, matching the real match. Taking the causes in
+turn:
+
+| change | speed |
+|---|---|
+| shipped | 68% |
+| fujinet-pc with Nagle off (fw #2568) | 76% |
+| the transport stepped in overscan too | 89% |
+| a tick of 8 frames, not 4 | **100%** |
+
+- **Nagle.** Firmware #2568 turned TCP_NODELAY on for N: TCP. The rig's
+  fujinet-pc predates it, and so does the firmware the Go 2600 desktop embeds
+  (33299489). With Nagle on, each small WRITE waits for the last one's ACK, a
+  whole round trip. Real carts have had the fix since #2568. `rig-wan` now uses
+  a fujinet-pc built with it (`WAN_FNPC`), and the desktop is re-pinned.
+- **Once a frame.** A cartridge's reply comes back after the band it was asked
+  in, so each WRITE, STATUS and READ costs a frame. The machine now also steps
+  at the end of the overscan band:
+  - G3's spin at `$F4EA` jumps to a second G2 entry, `DMOVSPIN`. It runs the
+    same `DMWAIT`, then stock's spin, then the same switch to G0.
+  - G2's dispatcher now dispatches before it steps, because `DMWAIT` spends Y,
+    the entry index.
+- **Duplicate WRITEs.** An empty STATUS no longer re-sends a record already
+  sent. `DMRDN` holds the stamped tick from the WRITE to that STATUS, and is
+  dead there otherwise. This made no measurable difference alone, but it keeps
+  STATUS polling when there is nothing new to say.
+- **The budget.** At 8 ms of reply lag the path was still about 9 frames
+  against a budget of 8. `DMK` is 8 now: the phase takes three of DMENT's bits
+  (`$E0`), and bit 5 was `DME_WARM`, which only the dead `dmstart.inc` read.
+  The delay is 16 frames, about 267 ms, and the stick is sampled every 8 frames.
+  - At 4 frames a tick, `rig-wan` ran 87–96% depending on reply lag.
+  - At 8 it ran 98–100%, and `rig-wan` is 100.4% on both consoles from the
+    32nd tick with no stalled frame.
+  - `DMTICKF=4 ./build.sh` still builds the 4-frame ROM.
+
+### 17.3 The harness
+
+- `play.lua` reports `RATE`: tick boundaries against frames, from the match's
+  32nd tick to a fixed tick. The rig starts and stops the consoles a second
+  apart, and whichever is still running at the end waits on a peer that has
+  gone.
+- It also reports `STALLS`: every stalled frame by how far the peer's newest
+  record was ahead. That retired a theory: no stall ever had the peer 4 ticks
+  ahead.
+- `play.lua` grew `PLAY_STICKS` and `PLAY_NOSWITCH`, and takes `CARTLAG_US` as
+  `rig.lua` does.
+- The harnesses read the phase mask, the phase step and `DMK` from the build
+  (`dmsyms.lua`) rather than `$C0`/`$40`/4.
+- **`rig-switch` failed a correct build twice on the way.**
+  - First, the match's own start press landed in its first idle window.
+  - Then its schedule was in video frames from each console's own anchor. The
+    two consoles reach a tick at different frames, and the press both of them
+    see is the AND of the two. At 8 frames a tick, SELECT stayed down for five
+    ticks into the next idle window, until the later console let go.
+  - Anchoring on the attract flag made it worse. The cold path clears `$95`
+    before it sets it, and the two consoles caught that at tick 255 and tick 5.
+  - The schedule now runs on the match's own tick, which both consoles count
+    identically, and starts at tick 16, after the start press.

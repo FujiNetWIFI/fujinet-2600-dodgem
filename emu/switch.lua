@@ -39,15 +39,27 @@ local function press(k, on) if FLD[k] then FLD[k]:set_value(on and 1 or 0) end e
 -- (PORTING.md 13). Nothing is sampled until DME_NET is actually set.
 -- AND EVERY WINDOW HAS A SETTLING MARGIN, BECAUSE THE WHOLE POINT IS A DELAY.
 --
--- A press reaches the simulation DMD ticks after it is made -- 2 ticks of 4
--- frames, so 8 -- and it leaves the same way. Without a margin the tail of each
+-- A press reaches the simulation DMD ticks after it is made -- 2 ticks of DMK
+-- frames -- and it leaves the same way. Without a margin the tail of each
 -- press bleeds into the idle window after it, and this gate failed a correct
 -- build on 13 frames in 180: exactly the lag it exists downstream of. The
 -- margin is generous rather than exact, because asserting the delay's precise
 -- length is `make stall`'s job and not this one.
-local SETTLE, HOLD, LAG = 90, 60, 24
+--
+-- IN TICKS, NOT FRAMES, and counted from the tick the GAME started on. The two
+-- consoles reach a tick at different wall-clock frames -- lockstep keeps their
+-- simulations together, not their video -- and the press both of them see is
+-- the AND of the two, so a frame schedule held each switch down until the later
+-- console let go: at 8 frames a tick that tail outlasted every margin. And a
+-- match presses its own RESET to leave the attract demo (PORTING.md 17), so the
+-- schedule starts after that has come and gone.
+--
+-- LAG: DMD = 2 ticks to reach the simulation, one tick of capture granularity,
+-- one of margin. SETTLE clears the match's own start press, which lands
+-- around tick 5 once stock's switch debounce has run out.
+local SETTLE, HOLD, LAG = 16, 10, 4
 local ORDER = { "idle", "sel", "idle", "rst", "idle" }
-local matched, f = nil, 0
+local matched, lastraw, f = nil, nil, 0
 local seen = { idle = {}, sel = {}, rst = {} }
 local function phase_of(d)          -- the phase to DRIVE
     if d < SETTLE then return nil end
@@ -85,12 +97,28 @@ _G._sw = emu.add_machine_frame_notifier(function()
     f = f + 1
     local ent = mem:read_u8(SYM.DMENT)
     if (ent & 0x01) == 0 then return end        -- not in a match yet
-    matched = matched or f
-    local d = f - matched
+    -- The match's own tick, which both consoles count identically from the
+    -- first boundary (DMTICK is seeded $FF, so that boundary makes it 0). NOT
+    -- the attract flag: the cold path clears $95 before it sets it, and the
+    -- two consoles caught that at different ticks.
+    local raw = mem:read_u8(SYM.DMTICK)
+    if matched == nil then
+        if raw == 0xFF then return end          -- no boundary yet
+        matched, lastraw = raw, raw
+    else
+        matched = matched + ((raw - lastraw) & 0xFF)
+        lastraw = raw
+    end
+    local d = matched
     local ph = phase_of(d)
     press("select", ph == "sel")
     press("reset",  ph == "rst")
     phase = sample_of(d)
+    if os.getenv("SWITCH_TRACE") then
+        print(string.format("SWT d=%d drive=%s sample=%s swb=$%02X tick=%d adv=%d",
+              d, tostring(ph), tostring(phase), mem:read_u8(SYM.DMSWB),
+              mem:read_u8(SYM.DMTICK), mem:read_u8(SYM.DMADV)))
+    end
     if d < SETTLE + HOLD * 5 then return end
 
     done = true

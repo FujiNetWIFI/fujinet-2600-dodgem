@@ -117,6 +117,8 @@ DMSWISS:
         adc     #DMD
         tay                     ; Y = the stamped tick, wanted twice
         sty     FNTX
+        sty     DMRDN           ; ...three times: DMSA3 asks whether the sim
+                                ;   has moved since this record went out
         tya
         eor     #IR_SEED
         eor     DMLOC0
@@ -238,7 +240,24 @@ DMSA2:  lda     #$F8            ; 248 bytes, 31 records, well inside the window
         lda     #NS_RISS
         sta     DMNST
         rts
-DMSA3:  lda     #NS_WISS        ; nothing to read: send the next record
+; NOTHING TO READ. Send the next record -- IF THERE IS ONE. A WRITE of the
+; tick already sent is a duplicate the peer throws away, and on a cartridge it
+; is not free: every transaction is answered after the band has gone, so each
+; costs a frame, and a duplicate WRITE between two STATUSes is a frame of not
+; looking for the peer's record. Over a 41 ms internet that was the difference
+; between a match and a match that paused on a rhythm (PORTING.md 17).
+;
+; DMRDN holds the tick the last WRITE stamped: it is dead from the WRITE until
+; a STATUS finds whole records, and this is the one path that does not.
+DMSA3:  lda     DMTICK
+        clc
+        adc     #DMD
+        cmp     DMRDN
+        beq     DMSA4           ; the sim has not moved: just look again
+        lda     #NS_WISS
+        sta     DMNST
+        rts
+DMSA4:  lda     #NS_SISS
         sta     DMNST
         rts
 
@@ -405,7 +424,8 @@ DMSFAIL:
         rts
 
 ; ---------------------------------------------------------------------------
-; DMWAIT -- step the machine for whatever is left of the vblank band.
+; DMWAIT -- step the machine for whatever is left of the band: vblank, from
+; the kernel bank's entry, and overscan, from DMOVSPIN below.
 ;
 ; Called at $F243, the last instruction of the band, immediately before the
 ; switch to the kernel bank -- whose entry IS the spin that waits the band out.
@@ -445,3 +465,24 @@ DMWLOOP:
         jmp     DMWLOOP
 DMWAIT9:
         rts
+
+; ---------------------------------------------------------------------------
+; DMOVSPIN -- the overscan band's end: step the machine, then stock's spin.
+;
+; G3 jumps here from $F4EA, where stock's `LDX INTIM / BNE` waited the
+; overscan band out, so the transport gets this band's remainder too. TWICE A
+; FRAME IS THE POINT. A cartridge answers after the band a transaction was
+; asked in, so each WRITE, STATUS and READ cost a whole frame when the machine
+; was stepped once a frame -- and over a 41 ms internet that was the rhythm a
+; person saw the cars pause on (PORTING.md 17).
+;
+; DMWAIT's own gate keeps the band intact: it tests expiry before value and
+; steps only while DMGATE ticks remain. The spin and the switch after it are
+; stock's and G3's, instruction for instruction.
+DMOVSPIN:
+        jsr     DMWAIT
+DMOVSP1: ldx    INTIM
+        bne     DMOVSP1
+        lda     #BANKG0
+        ldy     #DMEN_TOP
+        jmp     DMGOTO

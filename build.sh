@@ -290,6 +290,10 @@ BANKS="dmg0 dmg1 dmg2 dmg3 dmboot"
     printf 'DMSTALLT EQU    %s\n' "${DMSTALLT:-0}"
     printf 'DMRSYT  EQU     %s\n' "${DMRSYT:-0}"
     printf 'DMLAG   EQU     %s\n' "${DMLAG:-0}"
+    # 8 frames a tick, so DMD = 2 ticks is 16 frames (~267 ms) of input delay.
+    # 4 halves the delay and, over a 41 ms internet with a cartridge's reply
+    # lag, ran at 87-96% of full speed; 8 ran at 98-100% (PORTING.md 17).
+    printf 'DMTICKF EQU     %s\n' "${DMTICKF:-8}"
     printf 'DMTVSTD EQU     %s\n' "$tvstd"
 } > build/cfg.inc
 
@@ -362,7 +366,7 @@ rm -f build/dmtail.p
 # moved and reported nought rounds while 588 completed.
 python3 tools/mksyms.py build/dmg0.lst build/dmsyms.lua \
     DMENT DMERR DMTICK DMNST DMRWAT DMCRCV DMADV DMLOC0 DMRIN0 \
-    DMSWA DMSWB DMTR4 DMTR5 FNACKS BANKBOOT
+    DMSWA DMSWB DMTR4 DMTR5 FNACKS BANKBOOT DMK DME_PHI DMPHSTEP
 
 python3 tools/dmstack.py build/dmg0.lst build/dmg1.lst build/dmg2.lst \
     build/dmg3.lst build/dmboot.lst

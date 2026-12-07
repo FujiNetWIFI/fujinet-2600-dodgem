@@ -211,12 +211,12 @@ _G._rg = sp:install_write_tap(0x0296, 0x0296, "tim64t", function(off, data, mask
     -- that writes them. DMSHIM steps the phase on its way out, so the boundary
     -- frame -- the one that advanced the tick, sampled the checksum and
     -- captured the input -- reads $40 here, at CXCLR, near the end of it.
-    local ph = sp:readv_u8(DMENT) & 0xC0
-    if #phase < 12 and ph == 0x40 and ticks % 24 == 0
+    local ph = sp:readv_u8(DMENT) & SYM.DME_PHI
+    if #phase < 12 and ph == SYM.DMPHSTEP and ticks % 24 == 0
        and (phase[#phase] or ""):match("^t%d+") ~= ("t" .. ticks) then
         phase[#phase + 1] = string.format("t%d:c%d", ticks, c)
     end
-    if snap == nil and sp:readv_u8(DMTICK) >= SNAPTICK and ph == 0x40 then
+    if snap == nil and sp:readv_u8(DMTICK) >= SNAPTICK and ph == SYM.DMPHSTEP then
         local b = {}
         -- THE SIMULATION, and only it. The variation first, because two
         -- consoles playing different games agree about everything else until

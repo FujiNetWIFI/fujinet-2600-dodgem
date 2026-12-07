@@ -41,6 +41,23 @@ local CLOCK = 0x82
 
 local sp = manager.machine.devices[":maincpu"].spaces["program"]
 
+-- CARTLAG_US: a real cartridge answers milliseconds after the commit, where
+-- MAME's answers inside it. Each new ACKSEQ is hidden for that many
+-- microseconds of emulated time -- the same tap as emu/rig.lua's.
+local LAG = (tonumber(os.getenv("CARTLAG_US") or "0") or 0) / 1e6
+if LAG > 0 then
+    local shown, seen, t0 = nil, nil, 0
+    _G._pl_lag = sp:install_read_tap(SYM.FNACKS, SYM.FNACKS, "cartlag",
+                                     function(off, data, mask)
+        if shown == nil or data == shown then shown = data; return nil end
+        local now = manager.machine.time:as_double()
+        if data ~= seen then seen = data; t0 = now end
+        if now - t0 < LAG then return shown end
+        shown = data
+        return nil
+    end)
+end
+
 -- CACHED ONCE: a field looked up at the moment of pressing it is a fresh
 -- wrapper and set_value on it is lost.
 local FIELDS = {}
@@ -71,6 +88,36 @@ end
 
 local ticks, lasttick, frames = 0, nil, 0
 
+-- THE MATCH'S SPEED. A tick is DMK frames (from the build: 4, or 8), so a
+-- match that never stalls advances DMTICK once every DMK frames; RATE says how
+-- close it came. Counted
+-- from the ROM's own tick and only from the first frame of the match, so the
+-- boot and the wait for an opponent are not in it -- and not from the per-tick
+-- print below, whose TIM64T tap fires twice in some ticks. `make rig-wan` is
+-- the gate that reads it.
+local rt_n, rt_last, rt_f0, rt_f1, rt_skip = 0, nil, nil, nil, 0
+local RT_TICKS = tonumber(os.getenv("RATE_TICKS") or "320")
+local stallby = {}
+local stfirst, stlast = nil, nil
+_G._pl_rate = emu.add_machine_stop_notifier(function()
+    local nf = (rt_f0 and rt_f1) and (rt_f1 - rt_f0) or 0
+    print(string.format("RATE ticks=%d frames=%d speed=%.1f%% dmk=%d", rt_n, nf,
+                        nf > 0 and 100 * SYM.DMK * rt_n / nf or 0, SYM.DMK))
+    local k, o = {}, {}
+    for d in pairs(stallby) do k[#k + 1] = d end
+    table.sort(k)
+    for _, d in ipairs(k) do o[#o + 1] = string.format("%+d:%d", d, stallby[d]) end
+    print("STALLS by peer lead " .. (#o > 0 and table.concat(o, " ") or "none")
+          .. (stfirst and string.format("  (frames %d-%d of %d)", stfirst, stlast, nf) or ""))
+end)
+
+
+-- PLAY_STICKS=both|host|guest|none: whose hands are on a stick. `make
+-- rig-steer` runs one console's at a time, because two consoles that both
+-- ignore the stick agree perfectly, and so do two that both read the host's.
+local STICKS = os.getenv("PLAY_STICKS") or "both"
+local NOSWITCH = os.getenv("PLAY_NOSWITCH") == "1"
+
 -- THE LEFT PORT, ON BOTH CONSOLES, WHATEVER THE ROLE. Each player sits at
 -- their own machine with one joystick in port 1; the role decides which PLAYER
 -- the byte drives and that is settled by the swap in DMNET. A harness that put
@@ -89,13 +136,45 @@ _G._pl_drive = emu.add_machine_frame_notifier(function()
 
     local ent = sp:readv_u8(DMENT)
     local in_match = (ent & DME_NET) ~= 0
+    if in_match then
+        -- From the match's 32nd tick: the first few stall by construction,
+        -- each console waiting for the other's first record, and that is a
+        -- start-up cost and not a speed.
+        if rt_last == nil then rt_last, rt_skip = raw, 0
+        else
+            local d = (raw - rt_last) & 0xFF
+            rt_last = raw
+            if rt_f0 == nil then
+                rt_skip = rt_skip + d
+                if rt_skip >= 32 then rt_f0 = frames end
+            elseif rt_n < RT_TICKS then
+                -- ...and to a fixed tick, not to the end of the run: the rig
+                -- starts and stops the consoles a second apart, and the one
+                -- still running then waits on a peer that has gone.
+                rt_n = rt_n + d
+                rt_f1 = frames
+            end
+        end
+        -- WHY A FRAME STALLED: how far the peer's newest record is ahead of
+        -- this console's tick. 0 or less is waiting on the wire; 4 or more is
+        -- a record so new that the input this tick needs has left the window.
+        if rt_f0 and rt_n < RT_TICKS and sp:readv_u8(SYM.DMADV) == 0 then
+            local d = (sp:readv_u8(DMRWAT) - raw) & 0xFF
+            if d >= 128 then d = d - 256 end
+            stallby[d] = (stallby[d] or 0) + 1
+            local f = frames - rt_f0
+            stfirst = stfirst or f
+            stlast = f
+        end
+    end
     local host = in_match and (ent & DME_ROLE) == 0
 
     local want = {}
     if not in_match then return end
 
-    -- The host starts the game, once, the way a person would.
-    if host and ticks >= 30 and ticks < 40 then
+    -- The host starts the game, once, the way a person would. PLAY_NOSWITCH=1
+    -- leaves the switches alone: the match has to start itself (PORTING.md 17).
+    if host and ticks >= 30 and ticks < 40 and not NOSWITCH then
         want[":SWB|Reset Game"] = true
     end
 
@@ -112,7 +191,7 @@ _G._pl_drive = emu.add_machine_frame_notifier(function()
     -- THE TRIGGER IS THE SERVE. `BIT $A0 / BPL` at $F363 demands a press only
     -- while a serve is pending, so a rally needs none and a match that never
     -- sees one never starts.
-    if ticks >= 45 then
+    if ticks >= 45 and (STICKS == "both" or STICKS == (host and "host" or "guest")) then
         local period = host and 53 or 37
         local phase  = host and 0 or 19
         want[P1 .. "|" .. DIRS[(((frames + phase) // period) % 4) + 1]] = true
@@ -188,7 +267,7 @@ _G._pl_rsy = sp:install_write_tap(DMENT, DMENT, "voent", function(off, data, mas
         rsy = now
         print(string.format("RSY %s t%d raw%d ph%02X",
             now and "ARMED" or "PRESSED", ticks, sp:readv_u8(DMTICK),
-            sp:readv_u8(DMENT) & 0xC0))
+            sp:readv_u8(DMENT) & SYM.DME_PHI))
     end
 end)
 
@@ -205,6 +284,7 @@ _G._pl_swb = sp:install_write_tap(DMSWB, DMSWB, "dmswb", function(off, data, mas
 end)
 
 local nb = 0
+
 -- THE TIMER ARM, NOT CXCLR. Dodge 'Em never strobes a collision register -- the
 -- same fact that makes a stalled frame free -- so a tap there fires only when
 -- the RAM clear sweeps the TIA. $F1A2 writes TIM64T exactly once per frame, in
@@ -233,13 +313,13 @@ _G._pl = sp:install_write_tap(0x0296, 0x0296, "tim64t", function(off, data, mask
         end
         print(string.format(
             "F t%d raw%d ph%02X adv%02X err%02X fr%02X var%02X swa%02X swb%02X rwat%d pad%s | L%s R%s",
-            ticks, t, sp:readv_u8(DMENT) & 0xC0,
+            ticks, t, sp:readv_u8(DMENT) & SYM.DME_PHI,
             sp:readv_u8(SYM.DMADV), sp:readv_u8(DMERR), sp:readv_u8(CLOCK),
             sp:readv_u8(0x80), sp:readv_u8(DMSWA), sp:readv_u8(DMSWB),
             sp:readv_u8(DMRWAT), table.concat(pad, ""),
             table.concat(loc, " "), table.concat(ring, " ")))
     end
-    if (sp:readv_u8(DMENT) & 0xC0) ~= 0x40 then return end
+    if (sp:readv_u8(DMENT) & SYM.DME_PHI) ~= SYM.DMPHSTEP then return end
     nb = nb + 1
     if inject and not injected and nb >= inject then
         injected = true

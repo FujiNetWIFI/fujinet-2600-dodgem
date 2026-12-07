@@ -50,7 +50,8 @@ ENTRIES = {
     "G0": [(0xF0E4, "the top of the frame"),
            (0xF22B, "resume, after the dot engine")],
     "G1": [(0xF859, "the dot engine")],
-    "G2": [(0xF244, "the vblank spin, then the picture")],
+    "G2": [(0xF244, "the vblank spin, then the picture"),
+           ("DMOVSPIN", "the overscan spin, after a transport step")],
     "G3": [(0xF420, "the overscan band"),
            (0xF0CA, "the cold path, clear and all"),
            (0xF0D6, "the cold path PAST the clear -- see DMEN_NET")],
@@ -63,7 +64,9 @@ STUBS = {
            ("DMTOG2", "BANKG2", 0, "into the kernel -- the fall-through at $F243")],
     "G1": [("DMTOG0R", "BANKG0", 1, "back to G0, resuming after the dot engine")],
     "G2": [("DMTOG3", "BANKG3", 0, "into the overscan band")],
-    "G3": [("DMTOG0", "BANKG0", 0, "to the top of the next frame")],
+    "G3": [("DMTOG0", "BANKG0", 0, "to the top of the next frame"),
+           ("DMTOG2O", "BANKG2", 1, "the overscan spin, in G2 behind a "
+                                    "transport step")],
 }
 
 # Regions that run off their end into another bank, with no reference for the
@@ -279,6 +282,8 @@ def main():
         # the same way the pointer targets are -- an expression the assembler
         # can evaluate beats a synthesised label that could collide.
         def entry_ref(t):
+            if isinstance(t, str):
+                return t                # netcode, not a stock address
             if ("L%04X" % t) in real_labels:
                 return "L%04X" % t
             best = None
@@ -309,7 +314,13 @@ def main():
         if any(lo <= 0xF244 <= hi for lo, hi in runs):
             # In front of the spin, not after it (Tennis 2.2): everything the
             # loop does not use is waited out by code that was going to wait.
-            dispatch.insert(0, "        jsr     DMWAIT")
+            #
+            # AFTER THE DISPATCH, NOT BEFORE IT: DMWAIT spends Y, and Y is the
+            # entry index. Entry 0 gets it here; DMOVSPIN, the overscan spin's
+            # entry, makes the same call itself (dmnet.inc).
+            at = next(i for i, l in enumerate(dispatch)
+                      if l.startswith("        jmp"))
+            dispatch.insert(at, "        jsr     DMWAIT")
             cursor += 3
         out.extend(dispatch)
         cursor += sum(3 if l.strip().startswith(("jmp", "DMEN", "jsr")) else 2

@@ -85,11 +85,11 @@ DMCRCV  EQU     $B1             ; the sim checksum, SAMPLED AT A TICK BOUNDARY
 DMRWAT  EQU     $B2             ; highest remote tick received
 
 ; DMRDN -- records left to consume, and the cursor into the reply window: the
-; record at index n starts at n * IR_LEN. Live from DMSSACK through DMSCONS and
-; dead during the WRITE, which is the only other state that wants a scratch
-; cell -- but they are NOT union'd, because that claim is one restructuring
-; away from being false and the transport's WRITE was restructured to keep its
-; check byte in a register instead. One cell bought, one claim not made.
+; record at index n starts at n * IR_LEN. Live from DMSSACK through DMSCONS.
+; From a WRITE to the STATUS after it, it holds the tick that WRITE stamped, so
+; an empty STATUS can tell a new record to send from a duplicate (dmnet.inc,
+; DMSA3). The two lives meet at DMSSACK and never overlap: a STATUS that finds
+; records overwrites the tick, which only the empty STATUS ever reads.
 DMRDN   EQU     $B3
 
 ; $B4 is deliberately UNSPENT. A port whose zero page fits exactly has
@@ -204,8 +204,11 @@ DME_ROLE EQU    $02             ; 0 host (left port), 1 guest (right port)
 DME_RAN EQU     $04             ; the game bank's cold path has run
 DME_LEFT EQU    $08             ; the peer is gone
 DME_RSY EQU     $10             ; a resync is pending, one-shot
-DME_WARM EQU    $20             ; distinguishes G3's two entries
-DME_PHI EQU     $C0             ; frame-in-tick, bits 6-7
+; DME_PHI: frame-in-tick, in the TOP bits -- two for a 4-frame tick ($C0),
+; three for an 8-frame one ($E0); defined with the tick, below. Bit 5 was
+; DME_WARM, which only the sibling cold path in src/dmstart.inc ever read, and
+; that file is built into nothing; it is the phase's third bit now when DMK is
+; 8 (PORTING.md 17).
 ;
 ; The frame-in-tick counter lives in BITS OF THIS BYTE and not in a cell of
 ; its own, and that is not to save a byte. The cell that says which frame of
@@ -214,9 +217,19 @@ DME_PHI EQU     $C0             ; frame-in-tick, bits 6-7
 ; yesterday. DMENT is the one byte the game never had.
 
 ; ---------------- the tick ----------------
-DMK     EQU     4               ; frames per tick
+; DMTICKF comes from build.sh's cfg.inc. The fixed tail and the latency probe
+; do not include it and never touch the tick, so they get the default.
+        IFNDEF  DMTICKF
+DMTICKF EQU     4
+        ENDIF
+DMK     EQU     DMTICKF         ; frames per tick: 4, or 8
 DMKM    EQU     DMK-1           ; ...as a mask, which is why it is a power of 2
-DMD     EQU     2               ; ticks of delay: 2 ticks = 8 frames = ~133 ms,
+        IF      (DMK <> 4) && (DMK <> 8)
+        ERROR   "DMK must be 4 or 8: the phase lives in DMENT's top 2 or 3 bits"
+        ENDIF
+DMPHSTEP EQU    256/DMK         ; one frame, in DMENT's phase bits
+DME_PHI EQU     (256-DMPHSTEP)&$FF ; $C0 for DMK 4, $E0 for DMK 8
+DMD     EQU     2               ; ticks of delay: 2 ticks = 16 frames = ~267 ms,
                                 ;   symmetric, and validated against the
                                 ;   relay's START so the two cannot disagree
 DMWIN   EQU     3               ; ticks of input in every record, newest first
@@ -323,6 +336,8 @@ BANKBOOT EQU    4               ; cold start, session, text screens
 ; where Y had to survive the switch and the seam had to move to suit.
 DMEN_TOP EQU    0               ; G0: the top of the frame ($F0E4)
 DMEN_DOT EQU    1               ; G0: resume after the dot engine ($F22B)
+DMEN_OVSP EQU   1               ; G2: the overscan spin, behind a transport
+                                ;   step (dmnet.inc DMOVSPIN)
 DMEN_OVR EQU    0               ; G3: the overscan band ($F420)
 DMEN_CLD EQU    1               ; G3: the cold path ($F0CA), clear and all
 DMEN_NET EQU    2               ; G3: the cold path PAST the clear ($F0D6)

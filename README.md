@@ -21,6 +21,8 @@ make rig          # two consoles, one match, zero desyncs
 make rig-late     # the second arrives 20 s late, every reply held 4 ms the
                   #   way a real cartridge holds it
 make rig-lobbykey # the room URL only from appkey 27, as the Lobby writes it
+make rig-steer    # a match starts itself, and each player's stick steers
+make rig-wan      # 41 ms of internet and a cart's reply lag: full speed
 make rig-repair   # break one on purpose; it has to notice, and it has to heal
 make rig-frames   # the raster IN A MATCH -- make frames measures a console
                   #   with no opponent, where the netcode never runs at all
@@ -62,7 +64,8 @@ a `fujinet-pc`.
 Each console runs its own copy. The FujiNet Lobby lists the room; picking it
 writes the relay's URL to appkey 27 and boots the ROM, which opens it, says
 HELLO, and shows **WAITING FOR / AN OPPONENT** for as long as one takes. The
-relay pairs the first two consoles and tells each its role. With no Lobby key
+relay pairs the first two consoles and tells each its role, and the match
+starts by itself on variation 3: nobody has to touch SELECT or RESET. With no Lobby key
 the ROM falls back to the endpoint baked in at build time. With no relay it
 says **NO NETWORK / LOCAL PLAY** and is simply Dodge 'Em; with no FujiNet at
 all it is Dodge 'Em from the first frame.
@@ -80,10 +83,15 @@ chase car against them. Both people are busy at all times and the roles swap
 every round, which is what makes this a better networked game than it looks.
 
 SELECT walks `$96`'s level bits in the same breath, so the variation is a
-**pair** and both are on the wire. RESET and SELECT are ANDed across the two
-consoles, so either player may press either and both machines act on the same
-tick. Black-and-white stays **local** — each player keeps their own setting,
-and it is deliberately not on the wire.
+**pair**, and every RESET in a match pins both back to variation 3 before the
+game sees it. RESET and SELECT are ANDed across the two consoles, so either
+player may press either and both machines act on the same tick. Black-and-white
+stays **local** — each player keeps their own setting, and it is deliberately
+not on the wire.
+
+A tick is 8 frames and the input delay 2 ticks, about 267 ms: over a 41 ms
+internet and a cartridge's own reply lag, that is what runs at full speed
+(PORTING.md 17).
 
 ## What made this one hard
 

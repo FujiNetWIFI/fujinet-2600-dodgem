@@ -72,11 +72,20 @@ DMCAP:
 ; cell the simulation has -- LFC41, LF032, LF506 -- which is a better repair
 ; than anything this netcode could push across the wire in eight-byte records.
 ;
-; One-shot, in two instructions: EOR against the byte that still holds the bit
-; clears exactly it and nothing else.
+; One-shot: EOR against the byte that still holds the bit clears exactly it and
+; nothing else.
         lda     DMENT
         and     #DME_RSY
         beq     DMCAPR
+; NOT WHILE THE GAME IS DEAF TO IT. Stock ignores both console switches while
+; $86's low six bits count down -- 30 frames after the cold path, 30 after a
+; SELECT -- so a press captured then is a press that never happened. The match
+; START is armed at handover, inside exactly that window. Every console holds
+; the same $86 at the same boundary, so this waits the same ticks on both.
+        lda     $86
+        and     #$3F
+        bne     DMCAPR
+        lda     #DME_RSY
         eor     DMENT
         sta     DMENT
         lda     DMLOC0

@@ -292,6 +292,14 @@ SEAMS = [
     # push out of place -- `make frames` is the gate that says so.
     (0xF3B7, "30 67",    "bpl     *+5\n        jmp     DMTOG3",
      "G2 -> G3: kernel into overscan, branch inverted over a jump"),
+    # THE OVERSCAN SPIN MOVES TO G2, behind a transport step. On a cartridge
+    # every reply comes back after the band it was asked in, so a machine
+    # stepped once a frame pays a frame per transaction, and WRITE, STATUS,
+    # READ is three of them: over an internet the match paused on a rhythm.
+    # Stepping in this band too halves that (PORTING.md 17). The stock spin
+    # at $F4EA and the switch after it are now dead and kept.
+    (0xF4EA, "AE 84 02", "jmp     DMTOG2O", "G3 -> G2: the overscan spin, "
+                                            "behind a transport step"),
     (0xF4EF, "4C E4 F0", "jmp     DMTOG0",  "G3 -> G0: overscan to frame top"),
     (0xF9E4, "60",       "jmp     DMTOG0R", "G1 -> G0: dot engine returns"),
     (0xFA4A, "60",       "jmp     DMTOG0R", "G1 -> G0: dot engine returns"),

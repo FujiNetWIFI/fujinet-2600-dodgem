@@ -19,6 +19,27 @@
 #     and the next run measured the leak. Launch by absolute path.
 
 set -euo pipefail
+
+# RIG_NETEM (e.g. "delay 20ms 3ms"): an internet between the two FujiNets and
+# the relay, each direction, in a network namespace of the rig's own -- so no
+# sudo, and nothing here can reach fujinet.online. Only the RELAY'S PORT goes
+# through netem: MAME <-> fujinet-pc is the cartridge link, and CARTLAG_US
+# (emu/rig.lua, emu/play.lua) is what slows that. Ballblazer's recipe
+# (fujinet-atari5200-ballblazer/test/run_rig.sh); needs sch_netem loaded.
+if [ -n "${RIG_NETEM:-}" ] && [ -z "${DM_NETNS:-}" ]; then
+    exec unshare -rn env DM_NETNS=1 "$0" "$@"
+fi
+if [ -n "${DM_NETNS:-}" ]; then
+    ip link set lo up
+    tc qdisc add dev lo root handle 1: prio bands 4
+    tc qdisc add dev lo parent 1:4 handle 40: netem ${RIG_NETEM}
+    tc filter add dev lo parent 1: protocol ip prio 1 u32 \
+        match ip dport "${RELAY_PORT:-9603}" 0xffff flowid 1:4
+    tc filter add dev lo parent 1: protocol ip prio 1 u32 \
+        match ip sport "${RELAY_PORT:-9603}" 0xffff flowid 1:4
+    echo "== netem on the relay's port, each way: ${RIG_NETEM} =="
+fi
+
 cd "$(dirname "$0")/.."
 HERE=$(pwd)
 . test/serverlib.sh
@@ -351,6 +372,19 @@ if [ "${RIG_LUA:-rig}" = "play" ]; then
     python3 tools/playdiff.py build/rig/c1.out build/rig/c2.out
     rc=$?
     echo
+    # RIG_MINSPEED=<percent>: and the match has to have RUN. A tick is four
+    # frames, so a match that never stalls is 100%; one waiting on a slow path
+    # pauses on a rhythm, which is exactly what a person saw (PORTING.md 17).
+    if [ -n "${RIG_MINSPEED:-}" ]; then
+        for n in 1 2; do
+            line=$(grep -m1 "^RATE " "build/rig/c$n.out" || true)
+            sp=$(echo "$line" | sed -n 's/.*speed=\([0-9.]*\)%.*/\1/p')
+            echo "  console $n: ${line:-no RATE line}"
+            if [ -z "$sp" ] || ! python3 -c "import sys; sys.exit(0 if float('$sp') >= float('$RIG_MINSPEED') else 1)"; then
+                echo "  FAIL console $n ran under ${RIG_MINSPEED}% of full speed"; rc=1
+            fi
+        done
+    fi
     if [ "$rc" = 0 ] && ! grep -q "CRC MISMATCH" build/rig/relay.log; then
         echo "PLAY PASS"; exit 0
     fi

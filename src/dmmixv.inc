@@ -137,6 +137,30 @@ DMDIFP:
         jsr     DMFIRE
 DMDIF9:
 DMNOCAP:
+; THE WHITELIST, ON THE RESET BOTH CONSOLES SEE. Variation 3 is the only one
+; with two drivers ($94 bits 7-6 = $C0), and SELECT moves its level ($96 & $F8)
+; in the same breath, so both are pinned on every frame of a tick whose ANDed
+; RESET is down -- here, at the head of the vblank band, before stock's own
+; RESET handler at $F156 starts the game on them. It reads nothing but this
+; tick's two wire bytes, so it lands on the same tick on both consoles. G0
+; only: the overscan mix would only pin it again, and G3 has no room for it.
+        lda     DMENT
+        and     #DME_NET
+        beq     DMNOPIN
+        jsr     DMREMOTE        ; the peer's byte for this tick
+        bcc     DMNOPIN
+        and     DMLOC2          ; active low: pressed on EITHER console
+        and     #IW_RST
+        bne     DMNOPIN
+        lda     $94
+        and     #$3F
+        ora     #DMMODE
+        sta     $94
+        lda     $96
+        and     #$07
+        ora     #DMLEVEL
+        sta     $96
+DMNOPIN:
 
         IF      DMSTALLT
 ; THE INTERCEPTION PROOF (`make stall`). Built only when asked for.

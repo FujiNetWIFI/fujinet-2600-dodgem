@@ -23,7 +23,7 @@ DET_FRAMES    ?= 3000
 FRAME_COUNT   ?= 1500
 FRAME_COUNT_IN ?= 1800
 
-.PHONY: all disasm verify-org defs zp phase anchors banks probe echo dodgem frames inputs slack stall det sim lobby session session-wait rig rig-hold rig-repair rig-late rig-lobbykey ladder clean relay-c relay-c-strict relay-c-asan server-diff
+.PHONY: all disasm verify-org defs zp phase anchors banks probe echo dodgem frames inputs slack stall det sim lobby session session-wait rig rig-hold rig-repair rig-late rig-lobbykey rig-steer rig-wan ladder clean relay-c relay-c-strict relay-c-asan server-diff
 
 all: dodgem
 
@@ -247,6 +247,34 @@ rig-repair: dodgem
 rig-switch: dodgem
 	SECS=$(SECS) RIG_LUA=switch test/run_rig.sh
 
+# A MATCH OVER AN INTERNET. netem puts 20 +- 3 ms on the relay's port each way
+# -- the 41 ms round trip measured from here to fujinet.online -- and every
+# cartridge reply is held 8 ms, the way a real cart's trip to its ESP32 holds
+# it. Both consoles have to run at 99% of full speed or better from the 32nd
+# tick on, in sync. MAME
+# answers inside the commit and the rigs ran on localhost, so every one of them
+# passed a ROM that paused on a rhythm on the first real match (PORTING.md 17).
+#
+# And the FujiNets turn Nagle off, as every cart since firmware #2568 does: the
+# default fujinet-pc predates it, and with Nagle on, each small WRITE waits on
+# the last one's ACK across that same internet. WAN_FNPC is a build with the
+# #2568 patch; without it this gate measures a cartridge nobody has.
+WAN_NETEM ?= delay 20ms 3ms
+WAN_LAG   ?= 8000
+WAN_FNPC  ?= $(HOME)/Workspace/fnpc-nodelay/build/dist
+rig-wan: dodgem
+	SECS=60 FNPC_DIST=$(WAN_FNPC) RIG_NETEM="$(WAN_NETEM)" CARTLAG_US=$(WAN_LAG) \
+	    RIG_LUA=play PLAY_NOSWITCH=1 RIG_MINSPEED=99 test/run_rig.sh
+
+# DOES A STICK STEER A CAR? Three matches with nobody touching a switch --
+# host's stick only, guest's only, nobody's -- and each must start ITSELF on
+# variation 3 and change lanes exactly when a hand is on a stick. Every gate
+# above compares the consoles with each other, and two consoles in the attract
+# demo, where no stick does anything, agree perfectly: the first real match ran
+# there on both machines (PORTING.md 17).
+rig-steer: dodgem
+	SECS=$(SECS) test/run_steer.sh
+
 # THE RASTER, IN A MATCH. `make frames` runs one console with no relay, so the
 # netcode never runs and the gate measures a build without the thing it is
 # meant to be measuring. This one asserts the same claim against two consoles
@@ -267,7 +295,7 @@ rig-play: dodgem
 rig-inputs: dodgem
 	SECS=$(SECS) RIG_LUA=inputs test/run_rig.sh
 
-ladder: defs verify-org zp phase anchors banks probe dodgem frames inputs slack stall det sim lobby session session-wait rig rig-late rig-lobbykey rig-switch rig-frames rig-play
+ladder: defs verify-org zp phase anchors banks probe dodgem frames inputs slack stall det sim lobby session session-wait rig rig-late rig-lobbykey rig-steer rig-wan rig-switch rig-frames rig-play
 
 defs:
 	./build.sh defs

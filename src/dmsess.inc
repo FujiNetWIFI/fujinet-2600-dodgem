@@ -150,7 +150,14 @@ DMB2:
         lda     DMROLE
         and     #1
         asl                     ; 0 -> $00 host, 1 -> $02 guest
-        ora     #DME_NET
+; DME_RSY ARMED FROM THE FIRST TICK, ON BOTH CONSOLES: the match STARTS. The
+; game bank's cold path leaves Dodge 'Em in its attract demo, where the cars
+; drive themselves and no stick does anything, and stock wants SELECT twice and
+; RESET before both players have a car. DMCAP presses RESET on the wire as soon
+; as the game will take it, and the mixer pins variation 3 when it lands. The
+; first real match came up in attract on both machines and nobody could steer
+; (PORTING.md 17).
+        ora     #DME_NET|DME_RSY
         sta     DMENT
 
         lda     #0
